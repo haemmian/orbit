@@ -1,0 +1,13 @@
+# Local backups and extracted downloads
+CatFace_backup_*/
+_zip/
+
+# Build and serial logs
+*.log
+
+# Arduino / PlatformIO build output
+build/
+.pio/
+*.bin
+*.elf
+*.map

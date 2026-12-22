@@ -6,6 +6,14 @@
 //   - Falls asleep: zzz and dimmed screen, later the screen switches off.
 //     Move it to wake it up.
 //   - Hears you: a clap or loud sound -> wide eyes, ears twitch.
+//   - Low battery: tired eyes and a pulsing battery on the forehead.
+//
+// Swipes (from the cat):
+//   down  -> menu with three blocks: Settings, Website, Battery (tap one)
+//   left  -> watch (swipe right to come back)
+//   up    -> back, from any menu page
+// Website: Orbit opens its own Wi-Fi; scan the QR code on the Website page with a
+// phone, enter the PIN and change the settings or see the battery there.
 //
 // Board: Waveshare ESP32-S3-Touch-AMOLED-1.75. Same Arduino setup as WaterPuck
 // (esp32 core 3.3.13, "GFX Library for Arduino" 1.6.x), plus the library
@@ -14,8 +22,13 @@
 #include <Wire.h>
 #include "TouchDrvCSTXXX.hpp"
 #include "qmi8658.h"
+#include <Preferences.h>
 #include "face.h"
+#include "ui.h"
 #include "audio.h"
+#include "board.h"
+#include "web.h"
+#include "orbitqr.h"
 
 // ---- Board pins (Waveshare 1.75 pin_config.h)
 constexpr int PIN_QSPI_CS = 12, PIN_QSPI_CLK = 38;
@@ -29,12 +42,18 @@ constexpr int PIN_TP_INT = 11, PIN_TP_RST = 40;
 // case's ears. If the cat looks sideways or upside down, change this and re-upload.
 constexpr int FACE_ROTATION = 0;
 
-constexpr uint8_t BRIGHTNESS = 200;      // 0..255
+// Brightness, sleep timer and hearing are set on Orbit (Settings) or on the
+// website, and saved; these are only the defaults. See cat::Settings in ui.h.
 constexpr uint8_t ASLEEP_BRIGHTNESS = 45;
-constexpr uint32_t SLEEPY_AFTER_S = 20;  // left alone this long -> slow blinks
-constexpr uint32_t ASLEEP_AFTER_S = 90;  // -> eyes closed, zzz, dim
-constexpr uint32_t OFF_AFTER_S = 300;    // -> screen off (AMOLED pixels and battery)
 constexpr uint32_t HAPPY_AFTER_S = 45;   // picked up after being still this long -> happy
+constexpr int LOW_BATTERY_PERCENT = 15;  // at or below this (and not plugged in): tired cat
+constexpr uint32_t MENU_TIMEOUT_S = 30;  // menu pages go back to the cat after this
+const char* WEB_PIN = "1020";            // PIN for the website
+
+// Touch: if swipes or taps come out mirrored, flip these.
+constexpr bool TOUCH_MIRROR_X = false, TOUCH_MIRROR_Y = false;
+constexpr float SWIPE_PX = 90;           // a swipe moves at least this far...
+constexpr uint32_t SWIPE_MS = 600;       // ...within this time
 constexpr float WAKE_G = 0.06f;          // how much movement counts as "moved"
 constexpr float SHAKE_G = 0.45f;         // average jolt that makes it dizzy
 
@@ -56,6 +75,20 @@ Qmi8658 imu;
 TouchDrvCST92xx touch;
 bool touchOk = false;
 cat::Colors colors;
+Preferences prefs;
+cat::Settings settings;
+String wifiPass;
+cat::BatteryInfo battery;
+uint32_t batteryReadMs = 0;
+
+enum class Screen { Face, Watch, Menu, Settings, Website, Battery };
+Screen screen = Screen::Face;
+uint32_t screenSinceMs = 0, lastTouchUiMs = 0;
+int pressed = -1;                    // highlighted button while a finger is on it
+uint32_t pressedUntil = 0;
+int qrStep = 0;
+static uint8_t qrBuf[orbitqr_BUFFER_LEN_FOR_VERSION(10)];
+int qrForStep = -1;
 
 // ---- State ------------------------------------------------------------------
 float gx = 0, gy = 1, lastGx = 0, lastGy = 1;   // gravity on the screen, smoothed
@@ -70,11 +103,11 @@ uint32_t slashStartMs = 0xFFFF0000;   // far in the past: no slash at boot
 uint32_t lastHeartMs = 0;
 bool touching = false;
 uint32_t touchStartMs = 0, lastTouchMs = 0;
-float touchX = 0, touchY = 0, strokeDist = 0;
+float touchX = 0, touchY = 0, strokeDist = 0, touchX0 = 0, touchY0 = 0;
 cat::Heart hearts[cat::FaceState::MAX_HEARTS];
 int nHearts = 0;
 
-enum class Mood { Normal, Sleepy, Asleep, Happy, Annoyed, Startled, Pet, Dizzy };
+enum class Mood { Normal, Sleepy, Asleep, Happy, Annoyed, Startled, Pet, Dizzy, Tired };
 Mood mood = Mood::Normal, lastMood = Mood::Normal;
 enum { AWAKE, OFF } power = AWAKE;
 
@@ -96,13 +129,52 @@ static void screenPointToFace(float px, float py, float& fx, float& fy) {
   fx = x + c; fy = y + c;
 }
 
-void drawFrame(const cat::FaceState& s) {
+// ---- Settings, saved in flash -------------------------------------------------
+uint8_t brightness() { return cat::BRIGHTNESS_LEVELS[settings.brightness]; }
+uint32_t offAfterS() { return cat::SLEEP_OPTIONS[settings.sleep]; }   // 0 = never
+uint32_t asleepAfterS() { uint32_t o = offAfterS(); return o ? min<uint32_t>(90, o / 2) : 90; }
+uint32_t sleepyAfterS() { return min<uint32_t>(20, asleepAfterS() / 2); }
+
+void loadSettings() {
+  prefs.begin("orbit", false);
+  settings.brightness = constrain(prefs.getInt("bri", settings.brightness), 0, 4);
+  settings.sleep = constrain(prefs.getInt("slp", settings.sleep), 0, 5);
+  settings.hearing = prefs.getBool("hear", settings.hearing);
+  wifiPass = prefs.getString("wpass", "");
+  if (wifiPass.length() < 8) {   // made once per Orbit, shown only inside the QR code
+    const char* abc = "abcdefghjkmnpqrstuvwxyz23456789";
+    wifiPass = "";
+    for (int i = 0; i < 10; i++) wifiPass += abc[esp_random() % 31];
+    prefs.putString("wpass", wifiPass);
+  }
+}
+void saveSettings() {
+  prefs.putInt("bri", settings.brightness);
+  prefs.putInt("slp", settings.sleep);
+  prefs.putBool("hear", settings.hearing);
+}
+
+void drawFrame(const cat::FaceState& s, const cat::WatchView& w, const cat::QrView& q,
+               float slashT) {
   cat::Strip strip{stripBuf};
+  const float t = millis() / 1000.0f;
+  const float appear = fminf(1.f, (millis() - screenSinceMs) / 260.0f);
   for (int y = 0; y < cat::N; y += STRIP) {
     int rows = min(STRIP, cat::N - y);
     for (int i = 0; i < cat::N * rows; i++) stripBuf[i] = colors.bg;
     cat::Pen<cat::Strip> pen{&strip, FACE_ROTATION, y, y + rows};
-    cat::drawFace(pen, s, colors);
+    switch (screen) {
+      case Screen::Face:
+        cat::drawFace(pen, s, colors);
+        if (mood == Mood::Tired) cat::drawLowBatteryBadge(pen, colors, t);
+        break;
+      case Screen::Watch: cat::drawWatch(pen, colors, w); break;
+      case Screen::Menu: cat::drawMenu(pen, colors, battery, appear, pressed); break;
+      case Screen::Settings: cat::drawSettings(pen, colors, settings, pressed); break;
+      case Screen::Website: cat::drawWebsite(pen, colors, q); break;
+      case Screen::Battery: cat::drawBattery(pen, colors, battery, t); break;
+    }
+    if (screen != Screen::Face) cat::slash(pen, slashT, colors);
     gfx->draw16bitRGBBitmap(0, y, stripBuf, cat::N, rows);
   }
 }
@@ -112,9 +184,45 @@ void wakeUp(uint32_t now) {
     power = AWAKE;
     imu.lowPower(false);
     audio::enabled = true;
+    screen = Screen::Face;
   }
-  gfx->setBrightness(BRIGHTNESS);
+  gfx->setBrightness(brightness());
 }
+
+void goTo(Screen sc, uint32_t now) {
+  if (sc == screen) return;
+  screen = sc;
+  screenSinceMs = now;
+  slashStartMs = now;
+  pressed = -1;
+  if (sc == Screen::Website) web::start(WEB_PIN, wifiPass);
+  Serial.printf("screen %d\n", (int)sc);
+}
+
+// ---- Website hooks (called from web.h) ---------------------------------------
+void webStatusJson(String& out) {
+  board::Time t = board::readTime();
+  char tm[40] = "";
+  if (t.valid) snprintf(tm, sizeof tm, "%02d:%02d, %d.%d.%d", t.hour, t.minute, t.day, t.month, t.year);
+  char buf[220];
+  snprintf(buf, sizeof buf,
+           "{\"percent\":%d,\"charging\":%d,\"usb\":%d,\"mv\":%d,\"brightness\":%d,"
+           "\"sleep\":%d,\"hearing\":%d,\"time\":\"%s\",\"mood\":%d}",
+           battery.percent, battery.charging, battery.usb, battery.millivolts, settings.brightness,
+           settings.sleep, settings.hearing, tm, (int)mood);
+  out = buf;
+}
+bool webSet(const String& key, int v) {
+  if (key == "brightness") settings.brightness = constrain(v, 0, 4);
+  else if (key == "sleep") settings.sleep = constrain(v, 0, 5);
+  else if (key == "hearing") settings.hearing = v != 0;
+  else return false;
+  saveSettings();
+  if (power == AWAKE && mood != Mood::Asleep) gfx->setBrightness(brightness());
+  lastActiveMs = millis();
+  return true;
+}
+void webSetTime(int64_t unixSeconds, int offsetMinutes) { board::setTime(unixSeconds, offsetMinutes); }
 
 void readMotion(uint32_t now, float dt) {
   float a[3];
@@ -148,26 +256,92 @@ void readMotion(uint32_t now, float dt) {
   }
 }
 
+// ---- Touch: taps and swipes for the menus, slow strokes to pet the cat --------
+void onSwipe(char dir, uint32_t now) {   // 'L' 'R' 'U' 'D' = direction the finger moved
+  Serial.printf("swipe %c\n", dir);
+  switch (screen) {
+    case Screen::Face:
+      if (dir == 'D') goTo(Screen::Menu, now);
+      if (dir == 'L') goTo(Screen::Watch, now);
+      break;
+    case Screen::Watch:
+      if (dir == 'R') goTo(Screen::Face, now);
+      if (dir == 'D') goTo(Screen::Menu, now);
+      break;
+    case Screen::Menu:
+      if (dir == 'U') goTo(Screen::Face, now);
+      break;
+    default:
+      if (dir == 'U') goTo(Screen::Menu, now);
+      break;
+  }
+}
+
+void onTap(float x, float y, uint32_t now) {
+  Serial.printf("tap %.0f %.0f\n", x, y);
+  int hit = -1;
+  switch (screen) {
+    case Screen::Menu:
+      hit = cat::menuHit(x, y);
+      if (hit == 0) goTo(Screen::Settings, now);
+      if (hit == 1) goTo(Screen::Website, now);
+      if (hit == 2) goTo(Screen::Battery, now);
+      break;
+    case Screen::Settings:
+      hit = cat::settingsHit(x, y);
+      if (hit == 0) settings.brightness = max(0, settings.brightness - 1);
+      if (hit == 1) settings.brightness = min(4, settings.brightness + 1);
+      if (hit == 2) settings.sleep = max(0, settings.sleep - 1);
+      if (hit == 3) settings.sleep = min(5, settings.sleep + 1);
+      if (hit == 4) settings.hearing = !settings.hearing;
+      if (hit >= 0) { saveSettings(); gfx->setBrightness(brightness()); }
+      break;
+    case Screen::Website:
+      if (fabsf(x - cat::CX) < 110 && y > 120 && y < 350) qrStep ^= 1;
+      break;
+    default: break;
+  }
+  if (hit >= 0) { pressed = hit; pressedUntil = now + 160; }
+}
+
 void readTouch(uint32_t now) {
   if (!touchOk) return;
   int16_t tx[1], ty[1];
   if (touch.getPoint(tx, ty, 1) > 0) {
+    float px = TOUCH_MIRROR_X ? cat::N - 1 - tx[0] : tx[0];
+    float py = TOUCH_MIRROR_Y ? cat::N - 1 - ty[0] : ty[0];
     float fx, fy;
-    screenPointToFace(tx[0], ty[0], fx, fy);
+    screenPointToFace(px, py, fx, fy);
     if (!touching) {
       touching = true; touchStartMs = now; strokeDist = 0;
+      touchX0 = fx; touchY0 = fy;
     } else {
       strokeDist += hypotf(fx - touchX, fy - touchY);
     }
     touchX = fx; touchY = fy;
     lastTouchMs = now;
-    if ((now - lastActiveMs) / 1000 >= HAPPY_AFTER_S) audio::chirp();
+    lastTouchUiMs = now;
+    if ((now - lastActiveMs) / 1000 >= HAPPY_AFTER_S && screen == Screen::Face) audio::chirp();
     lastActiveMs = now;
-    if (power == OFF) wakeUp(now);
-  } else if (touching && now - lastTouchMs > 200) {
+    if (power == OFF) { wakeUp(now); touchStartMs = 0; }   // this touch only wakes it
+  } else if (touching && now - lastTouchMs > 120) {
     touching = false;
+    if (!touchStartMs) return;
+    const float dx = touchX - touchX0, dy = touchY - touchY0;
+    const uint32_t held = lastTouchMs - touchStartMs;
+    if (held < SWIPE_MS && fmaxf(fabsf(dx), fabsf(dy)) > SWIPE_PX) {
+      if (fabsf(dx) > fabsf(dy) * 1.4f) onSwipe(dx < 0 ? 'L' : 'R', now);
+      else if (fabsf(dy) > fabsf(dx) * 1.4f) onSwipe(dy < 0 ? 'U' : 'D', now);
+      petUntil = 0;   // a swipe is not petting
+    } else if (held < 450 && strokeDist < 30) {
+      onTap(touchX0, touchY0, now);
+    }
   }
-  if (touching && (strokeDist > 50 || now - touchStartMs > 700)) petUntil = now + 1500;
+  // Petting: a slow stroke or a finger resting on the cat (fast swipes don't count).
+  if (screen == Screen::Face && touching && touchStartMs) {
+    uint32_t held = now - touchStartMs;
+    if ((held > 350 && strokeDist > 60) || held > 800) petUntil = now + 1500;
+  }
 }
 
 void updateHearts(uint32_t now, float dt, bool spawn) {
@@ -188,10 +362,11 @@ void updateHearts(uint32_t now, float dt, bool spawn) {
 
 void setup() {
   Serial.begin(115200);
+  loadSettings();
 
   if (!gfx->begin(80000000)) Serial.println("Display did not start.");
   gfx->fillScreen(0x0000);
-  gfx->setBrightness(BRIGHTNESS);
+  gfx->setBrightness(brightness());
 
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, 400000);
   if (imu.begin()) Serial.printf("QMI8658 found at 0x%02X\n", imu.addr);
@@ -208,12 +383,21 @@ void setup() {
   }
   Wire.setClock(400000);
 
+  board::batteryBegin();
+  battery = board::readBattery();
+  Serial.printf("battery: %d%%, %d mV, usb %d, charging %d\n", battery.percent,
+                battery.millivolts, battery.usb, battery.charging);
+  board::Time t = board::readTime();
+  Serial.printf("clock: %s %02d:%02d\n", t.valid ? "set" : "not set", t.hour, t.minute);
+
   audio::begin();
 
   lastUs = micros();
   lastActiveMs = millis();
   nextBlinkMs = millis() + 2000;
 }
+
+static bool qrModule(const uint8_t* q, int x, int y) { return orbitqr_getModule(q, x, y); }
 
 void loop() {
   uint32_t nowUs = micros();
@@ -222,16 +406,21 @@ void loop() {
   lastUs = nowUs;
   uint32_t now = millis();
 
+  web::loop();
   readMotion(now, dt);
   readTouch(now);
-  if (audio::takeLoud() && power == AWAKE) {
+  if (audio::takeLoud() && power == AWAKE && settings.hearing) {
     startleUntil = now + 1600; startleStartMs = now;
     lastActiveMs = now;
+  }
+  if (now - batteryReadMs > 2000) {
+    batteryReadMs = now;
+    battery = board::readBattery();
   }
 
   // ---- Power: screen off after a long rest, check 10x a second for movement.
   uint32_t still = (now - lastActiveMs) / 1000;
-  if (power == AWAKE && still >= OFF_AFTER_S) {
+  if (power == AWAKE && offAfterS() && still >= offAfterS()) {
     power = OFF;
     gfx->setBrightness(0);
     gfx->fillScreen(0x0000);
@@ -241,26 +430,34 @@ void loop() {
   }
   if (power == OFF) { delay(100); return; }
 
+  // Menu pages fall back to the cat when nobody touches them.
+  if (screen != Screen::Face && screen != Screen::Watch &&
+      now - lastTouchUiMs > MENU_TIMEOUT_S * 1000 && now - screenSinceMs > MENU_TIMEOUT_S * 1000)
+    goTo(Screen::Face, now);
+  if (pressed >= 0 && (int32_t)(now - pressedUntil) > 0 && !touching) pressed = -1;
+
   // ---- Pick the mood (most important first)
+  const bool lowBattery = battery.percent >= 0 && battery.percent <= LOW_BATTERY_PERCENT && !battery.usb;
   if (before(now, dizzyUntil)) mood = Mood::Dizzy;
   else if (before(now, petUntil)) mood = Mood::Pet;
   else if (before(now, startleUntil)) mood = Mood::Startled;
   else if (before(now, annoyedUntil)) mood = Mood::Annoyed;
   else if (before(now, happyUntil)) mood = Mood::Happy;
-  else if (still >= ASLEEP_AFTER_S) mood = Mood::Asleep;
-  else if (still >= SLEEPY_AFTER_S) mood = Mood::Sleepy;
+  else if (still >= asleepAfterS()) mood = Mood::Asleep;
+  else if (lowBattery) mood = Mood::Tired;
+  else if (still >= sleepyAfterS()) mood = Mood::Sleepy;
   else mood = Mood::Normal;
 
   if (mood != lastMood) {
     if (mood == Mood::Dizzy || mood == Mood::Annoyed || mood == Mood::Happy ||
         mood == Mood::Startled)
       slashStartMs = now;
-    if (mood == Mood::Asleep) gfx->setBrightness(ASLEEP_BRIGHTNESS);
-    if (lastMood == Mood::Asleep) gfx->setBrightness(BRIGHTNESS);
+    if (mood == Mood::Asleep) gfx->setBrightness(min(ASLEEP_BRIGHTNESS, brightness()));
+    if (lastMood == Mood::Asleep) gfx->setBrightness(brightness());
     Serial.printf("mood %d\n", (int)mood);
     lastMood = mood;
   }
-  audio::purr = mood == Mood::Pet;
+  audio::purr = mood == Mood::Pet && screen == Screen::Face;
 
   // ---- Pupils: springy chase of "down", so they lag and wobble a little.
   {
@@ -272,10 +469,10 @@ void loop() {
     lookX += lookVX * dt; lookY += lookVY * dt;
   }
 
-  // ---- Blinks: quick ones when awake, slow ones when sleepy.
+  // ---- Blinks: quick ones when awake, slow ones when sleepy or tired.
   float lid = 0;
-  bool sleepy = mood == Mood::Sleepy;
-  uint32_t blinkLen = sleepy ? 1100 : 170;
+  bool slow = mood == Mood::Sleepy || mood == Mood::Tired;
+  uint32_t blinkLen = slow ? 1100 : 170;
   if (!blinkStartMs && now >= nextBlinkMs) blinkStartMs = now;
   if (blinkStartMs) {
     uint32_t t = now - blinkStartMs;
@@ -283,10 +480,11 @@ void loop() {
       lid = sinf(3.14159f * t / blinkLen);
     } else {
       blinkStartMs = 0;
-      nextBlinkMs = now + (uint32_t)(sleepy ? frand(3500, 6500) : frand(2200, 6000));
+      nextBlinkMs = now + (uint32_t)(slow ? frand(3500, 6500) : frand(2200, 6000));
     }
   }
-  if (sleepy) lid = 0.48f + 0.52f * lid;
+  if (mood == Mood::Sleepy) lid = 0.48f + 0.52f * lid;
+  if (mood == Mood::Tired) lid = 0.62f + 0.38f * lid;
 
   // ---- Build the face
   cat::FaceState s;
@@ -313,21 +511,53 @@ void loop() {
     case Mood::Asleep:
       s.eyes = cat::Eyes::ClosedSleep; s.zzz = s.time;
       break;
+    case Mood::Tired:
+      s.mouth = cat::Mouth::Frown;
+      break;
     default: break;
   }
-  if (now - slashStartMs < 350) s.slash = (now - slashStartMs) / 350.0f;
+  const float slashT = now - slashStartMs < 350 ? (now - slashStartMs) / 350.0f : -1;
+  if (screen == Screen::Face) s.slash = slashT;
 
-  updateHearts(now, dt, mood == Mood::Pet);
+  updateHearts(now, dt, mood == Mood::Pet && screen == Screen::Face);
   for (int i = 0; i < nHearts; i++) s.hearts[i] = hearts[i];
   s.nHearts = nHearts;
 
-  drawFrame(s);
-  if (mood == Mood::Asleep) delay(40);   // slower frames while asleep, saves battery
+  // ---- Watch
+  cat::WatchView w;
+  if (screen == Screen::Watch) {
+    static board::Time t{};
+    static uint32_t readAt = 0;
+    if (now - readAt > 250) { readAt = now; t = board::readTime(); }
+    w.valid = t.valid; w.hour = t.hour; w.minute = t.minute; w.second = t.second;
+    w.weekday = t.weekday; w.day = t.day; w.month = t.month;
+    w.lookX = lookX; w.lookY = lookY; w.lid = mood == Mood::Asleep ? 0.9f : lid * 0.8f;
+  }
+
+  // ---- Website QR code
+  cat::QrView q;
+  if (screen == Screen::Website) {
+    if (qrForStep != qrStep) {
+      static uint8_t tmp[orbitqr_BUFFER_LEN_FOR_VERSION(10)];
+      String text = qrStep == 0 ? "WIFI:T:WPA;S:" + String(web::SSID) + ";P:" + wifiPass + ";;"
+                                : String("http://orbit.cat/");
+      if (!orbitqr_encodeText(text.c_str(), tmp, qrBuf, orbitqr_Ecc_MEDIUM, 1, 10,
+                              orbitqr_Mask_AUTO, true))
+        qrBuf[0] = 0;
+      qrForStep = qrStep;
+    }
+    q.qr = qrBuf; q.size = qrBuf[0] ? orbitqr_getSize(qrBuf) : 0; q.module = qrModule;
+    q.step = qrStep; q.wifiOn = web::on; q.phones = web::phones();
+    if (!web::on) web::start(WEB_PIN, wifiPass);
+  }
+
+  drawFrame(s, w, q, slashT);
+  if (mood == Mood::Asleep && screen == Screen::Face) delay(40);   // slower frames while asleep
 
   static uint32_t frames = 0, fpsT = 0;
   frames++;
   if (now - fpsT > 5000) {
-    Serial.printf("%.1f fps\n", frames * 1000.0f / (now - fpsT));
+    Serial.printf("%.1f fps, battery %d%%\n", frames * 1000.0f / (now - fpsT), battery.percent);
     frames = 0; fpsT = now;
   }
 }

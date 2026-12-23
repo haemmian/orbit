@@ -16,6 +16,12 @@
 #pragma once
 #include <Arduino.h>
 #include <NimBLEDevice.h>
+#include <NimBLECppVersion.h>
+// Orbit is tested with NimBLE-Arduino 2.6.1. 2.3.6 (used by CI up to 1.4) broke
+// Orbit's memory at start-up: that is why the wireless update to 1.4 rolled back.
+#if NIMBLE_CPP_VERSION_VAL(NIMBLE_CPP_VERSION_MAJOR, NIMBLE_CPP_VERSION_MINOR, NIMBLE_CPP_VERSION_PATCH) < NIMBLE_CPP_VERSION_VAL(2, 6, 1)
+#error "Orbit needs NimBLE-Arduino 2.6.1 or newer (Library Manager)."
+#endif
 #include "ota.h"      // wireless firmware updates (data arrives here)
 #include "music.h"   // songs from the phone (MUSIC / ART below)
 #include "ams.h"     // songs from an iPhone itself (Apple Media Service)

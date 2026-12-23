@@ -69,7 +69,7 @@ jobs:
           arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
           arduino-cli core update-index
           arduino-cli core install esp32:esp32@3.3.13
-          arduino-cli lib install "GFX Library for Arduino@1.6.9" "SensorLib@0.3.1" "NimBLE-Arduino@2.3.6"
+          arduino-cli lib install "GFX Library for Arduino@1.7.0" "SensorLib@0.3.1" "NimBLE-Arduino@2.6.1"
       - name: Build CatFace
         # The sketch is compiled as plain C++ (no generated prototypes): it
         # declares everything in order already, and the prototype generator

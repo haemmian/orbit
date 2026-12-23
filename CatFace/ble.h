@@ -16,6 +16,7 @@
 #pragma once
 #include <Arduino.h>
 #include <NimBLEDevice.h>
+#include "ota.h"      // wireless firmware updates (data arrives here)
 #include "music.h"   // songs from the phone (MUSIC / ART below)
 #include "ams.h"     // songs from an iPhone itself (Apple Media Service)
 
@@ -23,6 +24,8 @@
 void webStatusJson(String& out);
 bool webSet(const String& key, int value);
 void webSetTime(int64_t unixSeconds, int offsetMinutes);
+// nullptr if a firmware update may start now, else why not ("battery")
+const char* otaBlocker();
 
 namespace ble {
 
@@ -35,6 +38,7 @@ const char* ART_UUID = "4f520007-3508-4858-912b-5322d6695a8f";
 // Right after waking up Orbit advertises fast for a while, so a phone that
 // waits for it (the music link on Android) is back within a second or two.
 constexpr uint32_t FAST_ADV_MS = 20000;
+const char* OTA_UUID = "4f520004-3508-4858-912b-5322d6695a8f";   // firmware bytes
 constexpr uint32_t NOTIFY_EVERY_MS = 5000;
 constexpr int MAX_LINKS = 3;
 
@@ -50,10 +54,10 @@ bool advertising = false;
 portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 struct Link { uint16_t handle = 0xffff; bool authed = false; const char* err = nullptr; uint32_t since = 0; };
 Link links[MAX_LINKS];
-char statusJson[256] = "{}";   // last authorised status, built on the main loop
+char statusJson[320] = "{}";   // last authorised status, built on the main loop
 
 // Commands waiting for the main loop
-struct Cmd { uint16_t handle; char text[48]; };
+struct Cmd { uint16_t handle; char text[80]; };
 Cmd queue[8];
 volatile uint8_t qHead = 0, qTail = 0;
 
@@ -89,6 +93,7 @@ class ServerCb : public NimBLEServerCallbacks {
     if (s->getConnectedCount() < MAX_LINKS && advertising) NimBLEDevice::startAdvertising();
   }
   void onDisconnect(NimBLEServer*, NimBLEConnInfo& info, int) override {
+    ota::onDisconnect(info.getConnHandle());
     portENTER_CRITICAL(&mux);
     if (Link* l = findLink(info.getConnHandle())) *l = Link();
     portEXIT_CRITICAL(&mux);
@@ -143,16 +148,46 @@ class MusicCb : public NimBLECharacteristicCallbacks {
 // ART: the cover as a JPEG, in pieces
 class ArtCb : public NimBLECharacteristicCallbacks {
   void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
-    if (!authed(info.getConnHandle())) return;
+    // Never while a firmware update runs: the update gets Bluetooth to itself.
+    if (ota::busy() || !authed(info.getConnHandle())) return;
     NimBLEAttValue v = c->getValue();
     music::onArt(v.data(), v.size());
   }
 };
 
+// Firmware bytes from the phone (write without response). Only an unlocked
+// phone that started the update gets this far (ota::onData checks the owner).
+class OtaCb : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
+    NimBLEAttValue v = c->getValue();
+    ota::onData(info.getConnHandle(), v.data(), v.size());
+  }
+};
+
+// Firmware fields for STATUS: version always, update progress while one runs.
+void otaJson(String& out) {
+  out += ",\"fw\":\"" ORBIT_FW_VERSION "\",\"fwb\":" + String(ORBIT_FW_BUILD);
+  if (ota::onTrial) out += ",\"trial\":1";
+  if (ota::state != ota::IDLE) {
+    out += ",\"ota\":" + String(ota::state) + ",\"got\":" + String((uint32_t)ota::got);
+    if (ota::state == ota::FAILED && ota::err) { out += ",\"otaerr\":\""; out += ota::err; out += "\""; }
+  }
+}
+
 void refreshStatus() {
   String j;
-  webStatusJson(j);                       // {"percent":..,...}
-  String full = "{\"v\":1,\"auth\":1," + j.substring(1);
+  String full;
+  if (ota::state == ota::RECEIVING) {
+    // Short while an update runs: it is the "go on" signal for every window.
+    full = "{\"v\":1,\"auth\":1";
+    otaJson(full);
+    full += "}";
+  } else {
+    webStatusJson(j);                     // {"percent":..,...}
+    full = "{\"v\":1,\"auth\":1," + j.substring(1, j.length() - 1);
+    otaJson(full);
+    full += "}";
+  }
   portENTER_CRITICAL(&mux);
   strlcpy(statusJson, full.c_str(), sizeof statusJson);
   portEXIT_CRITICAL(&mux);
@@ -207,6 +242,21 @@ void runCommand(const Cmd& cmd) {
     int64_t t = atoll(val.c_str());
     int offset = comma < 0 ? 0 : val.substring(comma + 1).toInt();
     if (t >= 1700000000LL) webSetTime(t, offset);
+  } else if (key == "ota") {
+    // ota=begin,<size>,<md5> | ota=end | ota=cancel
+    if (val.startsWith("begin,")) {
+      int c2 = val.indexOf(',', 6);
+      uint32_t size = (uint32_t)atol(val.substring(6, c2 < 0 ? val.length() : c2).c_str());
+      String md5 = c2 < 0 ? "" : val.substring(c2 + 1);
+      const char* why = otaBlocker();
+      if (!why) why = ota::begin(cmd.handle, size, md5);
+      if (why && !ota::busy()) { ota::state = ota::FAILED; ota::err = why; }
+      else server->updateConnParams(cmd.handle, 12, 24, 0, 400);   // 15-30 ms: faster transfer
+    } else if (val == "end") {
+      ota::end();
+    } else if (val == "cancel") {
+      ota::cancel();
+    }
   } else if (key == "bye") {
     server->disconnect(cmd.handle);
     return;
@@ -231,6 +281,7 @@ void setSlow(NimBLEAdvertising* adv) {   // 500-625 ms: saves power
 void begin(const String& pinCode) {
   pin = pinCode;
   NimBLEDevice::init(NAME);
+  NimBLEDevice::setMTU(247);              // bigger packets for firmware updates
   NimBLEDevice::setPower(3);              // dBm; a phone is close by
   server = NimBLEDevice::createServer();
   server->setCallbacks(new ServerCb());
@@ -246,6 +297,8 @@ void begin(const String& pinCode) {
   NimBLECharacteristic* art = svc->createCharacteristic(
       ART_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR, 512);
   art->setCallbacks(new ArtCb());
+  NimBLECharacteristic* otaChr = svc->createCharacteristic(OTA_UUID, NIMBLE_PROPERTY::WRITE_NR);
+  otaChr->setCallbacks(new OtaCb());
   server->start();
 
   // 128-bit service UUID in the advertisement, the name in the scan response
@@ -273,7 +326,7 @@ void start() {
 // Screen off: stop advertising and let go of the phone. The app reconnects
 // by itself once Orbit wakes up again.
 void stop() {
-  if (!server || !advertising) return;
+  if (!server || !advertising || ota::busy()) return;   // never in the middle of an update
   advertising = false;
   NimBLEDevice::stopAdvertising();
   for (auto& l : links) if (l.handle != 0xffff) server->disconnect(l.handle);
@@ -317,7 +370,8 @@ void loop() {
     qTail = (qTail + 1) % 8;
     runCommand(c);
   }
-  if (phones() > 0 && millis() - lastNotifyMs > NOTIFY_EVERY_MS) notifyAll();
+  if (ota::takeChanged()) notifyAll();     // update progress = the app's go-ahead
+  else if (phones() > 0 && millis() - lastNotifyMs > NOTIFY_EVERY_MS) notifyAll();
   if (fast && (int32_t)(millis() - fastUntil) > 0) {
     NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
     bool on = adv->isAdvertising();

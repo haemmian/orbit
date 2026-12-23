@@ -33,6 +33,8 @@
 #include "audio.h"
 #include "board.h"
 #include "web.h"
+#include "version.h"  // firmware version (raise ORBIT_FW_BUILD for each new release)
+#include "ota.h"      // wireless updates from the phone app
 #include "ble.h"      // Bluetooth link to the phone app (protocol/BLE.md), music.h, ams.h
 #include "orbitqr.h"
 #include "driver/gpio.h"
@@ -103,6 +105,8 @@ static uint16_t stripBuf[cat::N * STRIP];   // ~31 KB in fast internal RAM
 Qmi8658 imu;
 TouchDrvCST92xx touch;
 bool touchOk = false;
+bool displayOk = false;
+constexpr int OTA_MIN_BATTERY = 30;     // % needed for a wireless update (unless plugged in)
 cat::Colors colors;
 Preferences prefs;
 cat::Settings settings;
@@ -110,7 +114,7 @@ String wifiPass;
 cat::BatteryInfo battery;
 uint32_t batteryReadMs = 0;
 
-enum class Screen { Face, Watch, Menu, Settings, Website, Battery, PhoneCode, Music };
+enum class Screen { Face, Watch, Menu, Settings, Website, Battery, PhoneCode, Updating, Music };
 Screen screen = Screen::Face;
 uint32_t screenSinceMs = 0, lastTouchUiMs = 0;
 uint32_t musicShownMs = 0;           // music screen: when it last came up or was touched
@@ -218,6 +222,9 @@ void drawFrame(const cat::FaceState& s, const cat::WatchView& w, const cat::QrVi
       case Screen::Website: cat::drawWebsite(pen, colors, q); break;
       case Screen::Battery: cat::drawBattery(pen, colors, battery, t); break;
       case Screen::Music: cat::drawMusic(pen, colors, m); break;
+      case Screen::Updating:
+        cat::drawUpdating(pen, colors, ota::state == ota::DONE ? 100 : ota::percent(), ota::state, t);
+        break;
       case Screen::PhoneCode: {
         const char* e = ble::codeError();
         cat::drawPhoneCode(pen, colors, WEB_PIN, e && !strcmp(e, "pin"), e && !strcmp(e, "wait"));
@@ -286,6 +293,12 @@ bool webSet(const String& key, int v) {
   return true;
 }
 void webSetTime(int64_t unixSeconds, int offsetMinutes) { board::setTime(unixSeconds, offsetMinutes); }
+
+// A wireless update needs enough battery to finish (writing flash ~1 min).
+const char* otaBlocker() {
+  if (!battery.usb && battery.percent >= 0 && battery.percent < OTA_MIN_BATTERY) return "battery";
+  return nullptr;
+}
 
 void readMotion(uint32_t now, float dt) {
   float a[3];
@@ -446,9 +459,12 @@ void updateHearts(uint32_t now, float dt, bool spawn) {
 void setup() {
   setCpuFrequencyMhz(CPU_MHZ);   // full speed (240) only adds heat
   Serial.begin(115200);
+  ota::checkBoot();   // a just-installed version starts "on trial" (see ota.h)
+  Serial.println(ORBIT_FW_MARKER);
   loadSettings();
 
-  if (!gfx->begin(80000000)) Serial.println("Display did not start.");
+  displayOk = gfx->begin(80000000);
+  if (!displayOk) Serial.println("Display did not start.");
   gfx->fillScreen(0x0000);
   gfx->setBrightness(brightness());
 
@@ -520,7 +536,30 @@ void loop() {
   uint32_t now = millis();
 
   web::loop();
+  ota::loop(displayOk && ble::server);   // write firmware bytes, confirm a new version
   ble::loop();
+
+  // ---- Wireless update running: show progress, never sleep, skip the cat.
+  // (Also covers a few seconds after a failed update, so you can read why.)
+  static uint32_t otaScreenUntil = 0;
+  if (ota::busy()) otaScreenUntil = now + 4000;
+  if (ota::busy() || before(now, otaScreenUntil)) {
+    lastActiveMs = now;
+    if (power == OFF) wakeUp(now);
+    if (screen != Screen::Updating) goTo(Screen::Updating, now);
+    static uint32_t drawnAt = 0;
+    if (now - drawnAt > 400) {   // a few frames a second is plenty; the rest goes to Bluetooth
+      drawnAt = now;
+      drawFrame(cat::FaceState(), cat::WatchView(), cat::QrView(), cat::MusicView(), -1);
+    }
+    delay(2);
+    return;
+  }
+  if (screen == Screen::Updating) goTo(Screen::Face, now);
+  if (ota::takeJustUpdated()) {   // first start of a new version went fine
+    happyUntil = now + 2600;
+    audio::chirp();
+  }
   // ---- Music from the phone: a new song comes up on its own screen for a minute.
   {
     const uint8_t ev = music::loop();
@@ -555,7 +594,7 @@ void loop() {
   if (screen == Screen::Music && touching) musicShownMs = now;
   const bool musicDone = screen == Screen::Music && now - musicShownMs >= MUSIC_SHOW_S * 1000;
   if (musicDone && !offAfterS()) goTo(Screen::Face, now);   // "never" sleep: back to the cat
-  if (power == AWAKE && offAfterS() && (still >= offAfterS() || musicDone)) {
+  if (power == AWAKE && offAfterS() && (still >= offAfterS() || musicDone) && !ota::busy()) {   // never during an update
     power = OFF;
     musicWhenDark = music::playing();
     gfx->setBrightness(0);

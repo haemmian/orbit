@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:universal_ble/universal_ble.dart';
 
+import 'firmware.dart';
 import 'protocol.dart';
 
 enum LinkState {
@@ -24,9 +25,20 @@ class OrbitLink extends ChangeNotifier {
   String? message; // short line for the user, e.g. "Wrong PIN"
   final List<BleDevice> found = [];
 
+  // ---- wireless update ----
+  FirmwareImage? bundledFirmware; // the version this app carries
+  bool updating = false;
+  double updateProgress = 0; // 0..1
+  String? updateMessage; // result or problem, shown on the UPDATE card
+  bool updateFailed = false;
+  int? _expectBuild; // build Orbit should run after the restart
+  OtaProgress? _ota;
+  final _statusTick = StreamController<void>.broadcast();
+
   BleDevice? _device;
   BleCharacteristic? _status;
   BleCharacteristic? _command;
+  BleCharacteristic? _otaData;
   StreamSubscription? _scanSub, _connSub, _valueSub, _availSub;
   Timer? _scanTimer, _retryTimer;
   String? _savedId, _savedPin;
@@ -40,6 +52,7 @@ class OrbitLink extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     _savedId = prefs.getString(_kDevice);
     _savedPin = prefs.getString(_kPin);
+    bundledFirmware = await FirmwareImage.bundled();
 
     _availSub = UniversalBle.availabilityStream.listen(_onAvailability);
     final a = await UniversalBle.getBluetoothAvailabilityState();
@@ -151,6 +164,11 @@ class OrbitLink extends ChangeNotifier {
       }
       _status = await d.getCharacteristic(statusUuid, service: serviceUuid);
       _command = await d.getCharacteristic(commandUuid, service: serviceUuid);
+      try {
+        _otaData = await d.getCharacteristic(otaUuid, service: serviceUuid);
+      } catch (_) {
+        _otaData = null; // an older Orbit without wireless updates
+      }
       _valueSub?.cancel();
       _valueSub = _status!.onValueReceived.listen(_onStatusBytes);
       await _status!.notifications.subscribe();
@@ -182,8 +200,13 @@ class OrbitLink extends ChangeNotifier {
     }
     final wasReady = state == LinkState.ready;
     _cleanupLink();
-    message = wasReady ? 'Orbit\'s screen turned off, so it can\'t hear the phone. Touch Orbit or pick it up, and the app connects again by itself.' : null;
+    message = _expectBuild != null
+        ? null // restarting after an update: the UPDATE card says so
+        : wasReady
+            ? 'Orbit\'s screen turned off, so it can\'t hear the phone. Touch Orbit or pick it up, and the app connects again by itself.'
+            : null;
     _set(LinkState.idle);
+    _statusTick.add(null); // a running update notices at once
     _scheduleRetry();
   }
 
@@ -201,7 +224,7 @@ class OrbitLink extends ChangeNotifier {
     _valueSub?.cancel();
     _connSub?.cancel();
     _valueSub = _connSub = null;
-    _status = _command = null;
+    _status = _command = _otaData = null;
   }
 
   Future<void> disconnect() async {
@@ -243,7 +266,14 @@ class OrbitLink extends ChangeNotifier {
       _readStatus(); // cut off by a small MTU: a read is never cut
       return;
     }
-    status = OrbitStatus.fromJson(j);
+    _ota = OtaProgress.fromJson(j);
+    // While an update runs Orbit sends short messages without battery etc.:
+    // keep the last full status then.
+    if (j.containsKey('percent') || (j['auth'] as num?)?.toInt() != 1) {
+      status = OrbitStatus.fromJson(j);
+      _checkUpdateResult();
+    }
+    _statusTick.add(null);
     if (status.authed) {
       message = null;
       if (state != LinkState.ready) _set(LinkState.ready);
@@ -304,6 +334,140 @@ class OrbitLink extends ChangeNotifier {
     }
   }
 
+  // ---- wireless update -----------------------------------------------------------
+
+  /// Orbit can update over the air and this app has a newer version for it.
+  bool get updateAvailable {
+    final f = bundledFirmware;
+    return f != null &&
+        _otaData != null &&
+        status.firmwareBuild > 0 &&
+        f.build > status.firmwareBuild &&
+        !updating;
+  }
+
+  /// Wait until [ok] is true after a STATUS message, or give up.
+  Future<bool> _waitFor(bool Function() ok, Duration limit) async {
+    if (ok()) return true;
+    final done = Completer<bool>();
+    final sub = _statusTick.stream.listen((_) {
+      if (!done.isCompleted && ok()) done.complete(true);
+    });
+    final t = Timer(limit, () {
+      if (!done.isCompleted) done.complete(false);
+    });
+    final r = await done.future;
+    t.cancel();
+    await sub.cancel();
+    return r;
+  }
+
+  bool get _otaFailed => _ota?.state == -1;
+
+  /// Orbit restarts after an update; the app reconnects by itself.
+  bool get restartingAfterUpdate => _expectBuild != null;
+
+  /// Send [img] to Orbit. Orbit writes it into its spare slot and only
+  /// switches over once all of it arrived and checks out; if anything goes
+  /// wrong it keeps the version it has.
+  Future<void> updateFirmware(FirmwareImage img) async {
+    final d = _device, data = _otaData;
+    if (updating || d == null || data == null || state != LinkState.ready) return;
+    updating = true;
+    updateFailed = false;
+    updateProgress = 0;
+    updateMessage = 'Getting ready...';
+    _ota = null;
+    notifyListeners();
+
+    String? problem;
+    try {
+      var mtu = 23;
+      try {
+        mtu = await d.requestMtu(247);
+      } catch (_) {}
+      final chunk = (mtu - 3).clamp(20, 244);
+      if (!kIsWeb && Platform.isAndroid) {
+        try {
+          await UniversalBle.requestConnectionPriority(d.deviceId, BleConnectionPriority.highPerformance);
+        } catch (_) {}
+      }
+
+      await _write(Cmd.otaBegin(img.size, img.md5Hex));
+      if (!await _waitFor(() => _ota != null && _ota!.state != 0, const Duration(seconds: 10)) ||
+          _otaFailed) {
+        throw _OtaStop(_ota?.error ?? 'timeout');
+      }
+
+      updateMessage = 'Sending the new version to Orbit...';
+      for (var off = 0; off < img.size; off += otaWindow) {
+        final end = (off + otaWindow).clamp(0, img.size);
+        final sends = <Future<void>>[];
+        for (var p = off; p < end; p += chunk) {
+          final q = (p + chunk).clamp(0, end);
+          sends.add(data.write(img.bytes.sublist(p, q), withResponse: false));
+        }
+        await Future.wait(sends);
+        // Orbit says "got it" after writing each window to its memory.
+        final ok = await _waitFor(
+            () => _otaFailed || (_ota?.got ?? 0) >= end || state != LinkState.ready,
+            const Duration(seconds: 15));
+        if (state != LinkState.ready) throw _OtaStop('lost');
+        if (!ok || _otaFailed) throw _OtaStop(_ota?.error ?? 'timeout');
+        updateProgress = end / img.size;
+        notifyListeners();
+      }
+
+      updateMessage = 'Orbit is checking the new version...';
+      notifyListeners();
+      await _write(Cmd.otaEnd);
+      final ok = await _waitFor(() => _ota?.state == 2 || _otaFailed, const Duration(seconds: 20));
+      if (!ok || _otaFailed) throw _OtaStop(_ota?.error ?? 'timeout');
+
+      _expectBuild = img.build;
+      updateProgress = 1;
+      updateMessage = 'Orbit is restarting with the new version. This takes a moment...';
+    } on _OtaStop catch (e) {
+      problem = OtaProgress.reason(e.code);
+      try {
+        await _write(Cmd.otaCancel);
+      } catch (_) {}
+    } catch (e) {
+      problem = OtaProgress.reason('lost');
+    }
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        await UniversalBle.requestConnectionPriority(d.deviceId, BleConnectionPriority.balanced);
+      } catch (_) {}
+    }
+    updating = false;
+    if (problem != null) {
+      updateFailed = true;
+      updateMessage = '$problem Orbit still works as before.';
+    }
+    notifyListeners();
+  }
+
+  /// After the restart: did Orbit keep the new version?
+  void _checkUpdateResult() {
+    final want = _expectBuild;
+    if (want == null || !status.authed || status.firmwareBuild == 0) return;
+    if (status.firmwareBuild >= want) {
+      if (status.onTrial) {
+        updateMessage = 'Orbit started the new version and is checking that all is well...';
+      } else {
+        _expectBuild = null;
+        updateFailed = false;
+        updateMessage = 'Done! Orbit now runs version ${status.firmware}.';
+      }
+    } else {
+      _expectBuild = null;
+      updateFailed = true;
+      updateMessage = 'The new version did not start properly, so Orbit went back to '
+          'version ${status.firmware}. Nothing is broken.';
+    }
+  }
+
   void _set(LinkState s) {
     state = s;
     notifyListeners();
@@ -316,6 +480,12 @@ class OrbitLink extends ChangeNotifier {
     _retryTimer?.cancel();
     _scanSub?.cancel();
     _cleanupLink();
+    _statusTick.close();
     super.dispose();
   }
+}
+
+class _OtaStop implements Exception {
+  final String code;
+  _OtaStop(this.code);
 }

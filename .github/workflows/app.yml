@@ -1,12 +1,15 @@
-# Builds the Orbit phone app. The Android APK is built on every push that
-# changes app/; download it from the run's "Artifacts" box.
+# Builds Orbit's CatFace firmware and the Orbit phone app. The app carries the
+# firmware, so it can update Orbit over Bluetooth. Runs on every push that
+# changes app/ or CatFace/; download the results from the run's "Artifacts" box:
+#   orbit-firmware      CatFace.ino.bin (wireless / Arduino) and .merged.bin (USB, esptool)
+#   orbit-android-apk   the app, with that firmware inside
 # The iPhone build costs 10x the free Actions minutes, so it only runs when
 # started by hand (Actions > Orbit app > Run workflow > ios: true).
 name: Orbit app
 
 on:
   push:
-    paths: ["app/**", ".github/workflows/app.yml"]
+    paths: ["app/**", "CatFace/**", ".github/workflows/app.yml"]
   workflow_dispatch:
     inputs:
       ios:
@@ -18,7 +21,40 @@ env:
   FLUTTER_VERSION: "3.50.4"
 
 jobs:
+  firmware:
+    runs-on: ubuntu-latest
+    env:
+      FQBN: "esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M,CDCOnBoot=cdc,PartitionScheme=app3M_fat9M_16MB"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Install esp32 core 3.3.13 and libraries
+        run: |
+          arduino-cli config init
+          arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32@3.3.13
+          arduino-cli lib install "GFX Library for Arduino@1.6.9" "SensorLib@0.3.1" "NimBLE-Arduino@2.3.6"
+      - name: Build CatFace
+        # The sketch is compiled as plain C++ (no generated prototypes): it
+        # declares everything in order already, and the prototype generator
+        # trips over some of its helpers.
+        run: |
+          mkdir -p build && cp -r CatFace build/CatFace
+          mv build/CatFace/CatFace.ino build/CatFace/main_sketch.cpp
+          echo "// code: main_sketch.cpp" > build/CatFace/CatFace.ino
+          arduino-cli compile -b "$FQBN" --output-dir out build/CatFace
+          grep -a -o 'ORBITFW|CatFace|[0-9]*|[^|]*|' out/CatFace.ino.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orbit-firmware
+          path: |
+            out/CatFace.ino.bin
+            out/CatFace.ino.merged.bin
+          retention-days: 30
+
   android:
+    needs: firmware
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -34,6 +70,11 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: orbit-firmware
+          path: fw
+      - run: cp ../fw/CatFace.ino.bin assets/firmware/orbit.bin
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
       - run: flutter test
@@ -46,6 +87,7 @@ jobs:
           retention-days: 30
 
   ios:
+    needs: firmware
     if: github.event_name == 'workflow_dispatch' && inputs.ios
     runs-on: macos-latest
     defaults:
@@ -58,6 +100,11 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: orbit-firmware
+          path: fw
+      - run: cp ../fw/CatFace.ino.bin assets/firmware/orbit.bin
       - run: flutter pub get
       - run: flutter build ios --release --no-codesign
       # Unsigned .ipa: sign and install it with a free Apple ID (e.g. Sideloadly on Windows)

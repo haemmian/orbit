@@ -4,7 +4,8 @@
 //     when shaken; annoyed when held upside down; happy when picked up again.
 //   - Pet it: stroke the screen -> eyes close, it purrs, hearts float up.
 //   - Falls asleep: zzz and dimmed screen, later the screen switches off.
-//     Move it to wake it up.
+//     To wake it, touch the screen, or pick it up and hold it upright for a
+//     moment. Jiggling in a bag or loud sounds don't wake it or keep it awake.
 //   - Hears you: a clap or loud sound -> wide eyes, ears twitch.
 //   - Low battery: tired eyes and a pulsing battery on the forehead.
 //
@@ -54,8 +55,19 @@ const char* WEB_PIN = "1020";            // PIN for the website
 constexpr bool TOUCH_MIRROR_X = false, TOUCH_MIRROR_Y = false;
 constexpr float SWIPE_PX = 90;           // a swipe moves at least this far...
 constexpr uint32_t SWIPE_MS = 600;       // ...within this time
-constexpr float WAKE_G = 0.06f;          // how much movement counts as "moved"
+constexpr float WAKE_G = 0.10f;          // how much tilt counts as "moved"
 constexpr float SHAKE_G = 0.45f;         // average jolt that makes it dizzy
+// "Picked up": it moved, then was held calm and upright (cat's chin down) this long.
+// Only this or a touch wakes Orbit or keeps it awake.
+constexpr uint32_t LIFT_HOLD_MS = 600;
+constexpr float LIFT_UPRIGHT = 0.35f;    // in-plane gravity towards the chin, in g
+constexpr float CALM_G = 0.08f;          // jolts below this count as "held still"
+
+// Power: CPU clock, frame time while awake / while the cat sleeps, and how long
+// Orbit's Wi-Fi stays on after leaving the Website page with no phone connected.
+constexpr uint32_t CPU_MHZ = 160;
+constexpr uint32_t FRAME_MS = 33, ASLEEP_FRAME_MS = 100;
+constexpr uint32_t WIFI_AFTER_PAGE_MS = 60000;
 
 // Motion sensor axes relative to the screen (copied from WaterPuck, already
 // checked on this board).
@@ -98,6 +110,7 @@ float lookX = 0, lookY = 0, lookVX = 0, lookVY = 0;
 uint32_t lastUs = 0, lastActiveMs = 0;
 uint32_t dizzyUntil = 0, petUntil = 0, startleUntil = 0, annoyedUntil = 0, happyUntil = 0;
 uint32_t upsideSinceMs = 0;
+uint32_t movedAtMs = 0, calmSinceMs = 0;
 uint32_t nextBlinkMs = 0, blinkStartMs = 0, startleStartMs = 0;
 uint32_t slashStartMs = 0xFFFF0000;   // far in the past: no slash at boot
 uint32_t lastHeartMs = 0;
@@ -247,9 +260,14 @@ void readMotion(uint32_t now, float dt) {
     upsideSinceMs = 0;
   }
 
-  // Any movement counts as attention.
-  if (fabsf(gx - lastGx) + fabsf(gy - lastGy) > WAKE_G) {
-    lastGx = gx; lastGy = gy;
+  // Attention = picked up: it moved, then was held calm and upright for a moment.
+  // Jiggling in a bag keeps moving (never calm long enough) and doesn't count.
+  bool moved = fabsf(gx - lastGx) + fabsf(gy - lastGy) > WAKE_G;
+  if (moved) { lastGx = gx; lastGy = gy; movedAtMs = now; }
+  if (moved || fabsf(mag - 1.f) > CALM_G) calmSinceMs = 0;
+  else if (!calmSinceMs) calmSinceMs = now;
+  if (movedAtMs && calmSinceMs && now - calmSinceMs >= LIFT_HOLD_MS && faceGy > LIFT_UPRIGHT) {
+    movedAtMs = 0;
     if ((now - lastActiveMs) / 1000 >= HAPPY_AFTER_S) { happyUntil = now + 2600; audio::chirp(); }
     lastActiveMs = now;
     if (power == OFF) wakeUp(now);
@@ -361,6 +379,7 @@ void updateHearts(uint32_t now, float dt, bool spawn) {
 }
 
 void setup() {
+  setCpuFrequencyMhz(CPU_MHZ);   // full speed (240) only adds heat
   Serial.begin(115200);
   loadSettings();
 
@@ -410,15 +429,19 @@ void loop() {
   readMotion(now, dt);
   readTouch(now);
   if (audio::takeLoud() && power == AWAKE && settings.hearing) {
-    startleUntil = now + 1600; startleStartMs = now;
-    lastActiveMs = now;
+    startleUntil = now + 1600; startleStartMs = now;   // startles, but doesn't keep it awake
   }
   if (now - batteryReadMs > 2000) {
     batteryReadMs = now;
     battery = board::readBattery();
   }
 
-  // ---- Power: screen off after a long rest, check 10x a second for movement.
+  // ---- Wi-Fi: off a minute after leaving the Website page, unless a phone is on it.
+  if (web::on && screen != Screen::Website && web::phones() == 0 &&
+      now - screenSinceMs > WIFI_AFTER_PAGE_MS)
+    web::stop();
+
+  // ---- Power: screen off after a long rest, check 10x a second for touch or a pick-up.
   uint32_t still = (now - lastActiveMs) / 1000;
   if (power == AWAKE && offAfterS() && still >= offAfterS()) {
     power = OFF;
@@ -427,8 +450,20 @@ void loop() {
     imu.lowPower(true);
     audio::enabled = false;
     audio::purr = false;
+    if (web::phones() == 0) web::stop();
   }
-  if (power == OFF) { delay(100); return; }
+  if (power == OFF) {
+    // On battery, sleep the chip between checks. On USB, stay awake so the USB
+    // port (uploads, serial) keeps working.
+    if (!battery.usb && !web::on) {
+      Serial.flush();
+      esp_sleep_enable_timer_wakeup(100000);
+      esp_light_sleep_start();
+    } else {
+      delay(100);
+    }
+    return;
+  }
 
   // Menu pages fall back to the cat when nobody touches them.
   if (screen != Screen::Face && screen != Screen::Watch &&
@@ -552,7 +587,14 @@ void loop() {
   }
 
   drawFrame(s, w, q, slashT);
-  if (mood == Mood::Asleep && screen == Screen::Face) delay(40);   // slower frames while asleep
+
+  // Frame cap: about 30 fps awake, 10 fps while the cat sleeps. The rest of the
+  // time the CPU idles instead of drawing frames nobody can tell apart.
+  {
+    uint32_t frameMs = (mood == Mood::Asleep && screen == Screen::Face) ? ASLEEP_FRAME_MS : FRAME_MS;
+    uint32_t spent = millis() - now;
+    if (spent < frameMs) delay(frameMs - spent);
+  }
 
   static uint32_t frames = 0, fpsT = 0;
   frames++;

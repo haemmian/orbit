@@ -5,6 +5,10 @@ const orbitName = 'Orbit-Cat';
 const serviceUuid = '4f520001-3508-4858-912b-5322d6695a8f';
 const statusUuid = '4f520002-3508-4858-912b-5322d6695a8f';
 const commandUuid = '4f520003-3508-4858-912b-5322d6695a8f';
+const otaUuid = '4f520004-3508-4858-912b-5322d6695a8f'; // firmware bytes (write without response)
+
+/// Bytes Orbit takes before it says "go on" (ota.h WINDOW).
+const otaWindow = 16384;
 
 /// Labels for the settings, by the index Orbit uses.
 const brightnessLabels = ['1', '2', '3', '4', '5'];
@@ -27,6 +31,9 @@ class OrbitStatus {
   final String time;
   final int mood;
   final int fullInMinutes; // -1 = not known or not charging
+  final String firmware; // e.g. "1.1", "" = too old for wireless updates
+  final int firmwareBuild; // 0 = too old for wireless updates
+  final bool onTrial; // a new version just started and checks itself
 
   const OrbitStatus({
     this.authed = false,
@@ -41,6 +48,9 @@ class OrbitStatus {
     this.time = '',
     this.mood = 0,
     this.fullInMinutes = -1,
+    this.firmware = '',
+    this.firmwareBuild = 0,
+    this.onTrial = false,
   });
 
   factory OrbitStatus.fromJson(Map<String, dynamic> j) {
@@ -58,6 +68,9 @@ class OrbitStatus {
       time: (j['time'] as String?) ?? '',
       mood: i('mood', 0),
       fullInMinutes: i('fullin', -1),
+      firmware: (j['fw'] as String?) ?? '',
+      firmwareBuild: i('fwb', 0),
+      onTrial: i('trial', 0) == 1,
     );
   }
 
@@ -104,4 +117,30 @@ class Cmd {
   static String time(DateTime now) =>
       'time=${now.millisecondsSinceEpoch ~/ 1000},${now.timeZoneOffset.inMinutes}';
   static const bye = 'bye';
+  static String otaBegin(int size, String md5) => 'ota=begin,$size,$md5';
+  static const otaEnd = 'ota=end';
+  static const otaCancel = 'ota=cancel';
+}
+
+/// Update progress from a STATUS message (keys ota, got, otaerr).
+class OtaProgress {
+  final int state; // 0 idle, 1 receiving, 2 done (restarting), -1 failed
+  final int got;
+  final String? error;
+  const OtaProgress(this.state, this.got, this.error);
+
+  static OtaProgress? fromJson(Map<String, dynamic> j) {
+    if (j['ota'] is! num) return null;
+    return OtaProgress((j['ota'] as num).toInt(), (j['got'] as num?)?.toInt() ?? 0, j['otaerr'] as String?);
+  }
+
+  /// Why it stopped, for people.
+  static String reason(String? e) => switch (e) {
+        'battery' => 'Orbit\'s battery is too low for an update. Plug it in and try again.',
+        'lost' || 'timeout' => 'The phone and Orbit lost each other. Keep the app open and the phone close, then try again.',
+        'check' || 'md5' || 'short' || 'data' => 'The new version did not arrive in one piece. Try again.',
+        'busy' || 'trial' => 'Orbit is still busy with the last update. Wait a minute and try again.',
+        'cancel' => 'The update was stopped.',
+        _ => 'The update stopped${e == null ? '' : ' ($e)'}. Try again.',
+      };
 }

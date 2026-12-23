@@ -463,4 +463,26 @@ void drawLowBatteryBadge(Pen<G>& p, const Colors& k, float time) {
   iconBattery(p, CX, 74, 64 * s, 30 * s, 0.12f, c, c, k.bg);
 }
 
+// Wireless update in progress (or just finished / failed). pct 0..100.
+// state: 1 = receiving, 2 = done (restarting), -1 = failed.
+template <class G>
+void drawUpdating(Pen<G>& p, const Colors& k, int pct, int state, float time) {
+  ransom(p, ANTON_MID, "UPDATE", CX, 40, k, 21, 5);
+  const char* line1 = state == 2 ? "New version is in!" : state < 0 ? "Update stopped." : "Getting a new version...";
+  const char* line2 = state == 2 ? "Restarting..." : state < 0 ? "Nothing changed. Try again." : "Keep the phone close by.";
+  drawText(p, LABEL, line1, CX, 128, k.white);
+  char t[8];
+  snprintf(t, sizeof t, "%d%%", pct);
+  card(p, CX + 8, 238, 250, 110, -0.06f, k.darkRed);
+  card(p, CX, 230, 250, 110, -0.06f, k.white);
+  drawText(p, ANTON_MID, state < 0 ? "OOPS" : t, CX, 230 - ANTON_MID.lineHeight / 2.f + 4, k.bg);
+  // progress bar
+  const float bw = 300, bx = CX - bw / 2, by = 318;
+  card(p, CX, by, bw + 8, 26, 0, k.darkRed);
+  float w = bw * fminf(1.f, fmaxf(0.f, pct / 100.f));
+  if (w > 2) card(p, bx + w / 2, by, w, 18, 0, state < 0 ? k.darkRed : k.red);
+  drawText(p, LABEL, line2, CX, 352, state < 0 ? k.red : k.whisker);
+  (void)time;
+}
+
 }  // namespace cat

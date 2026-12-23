@@ -70,6 +70,8 @@ class ConnectView extends StatelessWidget {
       LinkState.scanning => 'Looking for Orbit...',
       LinkState.connecting => 'Connecting...',
       LinkState.bluetoothOff => link.message ?? 'Bluetooth is off.',
+      _ when link.restartingAfterUpdate =>
+        'Orbit is restarting with its new version. The app finds it again by itself.',
       _ => link.message ??
           (link.hasSavedOrbit
               ? 'Touch Orbit\'s screen so the cat wakes up. The app finds it by itself.'
@@ -284,8 +286,14 @@ class Dashboard extends StatelessWidget {
           ),
         ]),
       ),
+      if (link.updateAvailable || link.updating || link.updateMessage != null) UpdateCard(link: link),
       const HowToCard(),
       if (link.message != null) Text(link.message!, style: const TextStyle(color: red)),
+      if (s.firmware.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Text('Orbit version ${s.firmware}', style: const TextStyle(color: Colors.white54, fontSize: 12)),
+        ),
       Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
         TextButton(onPressed: link.disconnect, child: const Text('Disconnect', style: TextStyle(color: paper))),
         TextButton(
@@ -307,6 +315,69 @@ class Dashboard extends StatelessWidget {
         ),
       ]),
     ]);
+  }
+}
+
+/// "A new version for your cat": one button, a progress bar, plain words.
+class UpdateCard extends StatelessWidget {
+  final OrbitLink link;
+  const UpdateCard({super.key, required this.link});
+
+  Future<void> _start(BuildContext context) async {
+    final f = link.bundledFirmware;
+    if (f == null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Update Orbit?'),
+        content: const Text('This takes about two minutes. Keep this app open and the phone next to Orbit '
+            'until it is done.\n\nIf something interrupts it, nothing breaks: Orbit simply keeps the version it has.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Not now')),
+          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Update')),
+        ],
+      ),
+    );
+    if (ok == true) link.updateFirmware(f);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final f = link.bundledFirmware;
+    final pct = (link.updateProgress * 100).round();
+    return SlantCard(
+      title: 'UPDATE',
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (link.updating) ...[
+          Text(link.updateMessage ?? 'Updating...', style: const TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 10),
+          Row(children: [
+            Expanded(
+              child: LinearProgressIndicator(
+                value: link.updateProgress,
+                minHeight: 10,
+                color: Colors.white,
+                backgroundColor: Colors.white24,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Text('$pct%', style: const TextStyle(fontFamily: display, fontSize: 24, color: Colors.white)),
+          ]),
+          const SizedBox(height: 8),
+          const Text('Keep the app open and the phone close to Orbit.'),
+        ] else ...[
+          if (link.updateMessage != null) ...[
+            Text(link.updateMessage!, style: const TextStyle(fontWeight: FontWeight.w800)),
+            const SizedBox(height: 10),
+          ],
+          if (link.updateAvailable && f != null) ...[
+            Text('A new version for your cat is ready (${f.version}).'),
+            const SizedBox(height: 12),
+            BigButton(link.updateFailed ? 'TRY AGAIN' : 'UPDATE ORBIT', onPressed: () => _start(context)),
+          ],
+        ],
+      ]),
+    );
   }
 }
 

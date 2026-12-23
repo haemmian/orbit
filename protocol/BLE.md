@@ -28,6 +28,7 @@ All values are UTF-8 text.
 |---|---|---|
 | STATUS | `4f520002-3508-4858-912b-5322d6695a8f` | read, notify |
 | COMMAND | `4f520003-3508-4858-912b-5322d6695a8f` | write (with response) |
+| OTA | `4f520004-3508-4858-912b-5322d6695a8f` | write without response (firmware bytes) |
 
 ### STATUS (Orbit -> phone)
 
@@ -86,6 +87,49 @@ PIN big on its own screen ("Type this code in the app"), with a hint if the last
 try was wrong. An app that saved the PIN sends it at once, so this screen never
 appears then. Once unlocked, the cat looks happy and chirps; the app then sets
 Orbit's clock by itself.
+
+### Firmware version (in STATUS)
+
+Every authorised STATUS also has `fw` (e.g. `"1.1"`) and `fwb` (build number,
+from `CatFace/version.h`). No `fwb` means an Orbit from before wireless
+updates; it needs one USB flash first. `"trial":1` means a just-installed
+version is still checking itself (see below).
+
+## Firmware update (over the air)
+
+Orbit has two 3 MB app slots (partition scheme `app3M_fat9M_16MB`). An update
+is written into the slot that is not running; Orbit switches only after the
+whole file arrived and checks out. Code: `CatFace/ota.h`.
+
+1. The app sends `ota=begin,<size>,<md5 hex>` on COMMAND. Orbit answers with
+   STATUS `"ota":1,"got":0`, or `"ota":-1,"otaerr":"<why>"`. Refused when the
+   battery is below 30 % and Orbit is not plugged in (`battery`), the size does
+   not fit (`size`), an update runs already (`busy`) or the last one is still on
+   trial (`trial`).
+2. The app writes the file to OTA in chunks of (MTU - 3) bytes, 16384 bytes
+   (one *window*) at a time, the last window shorter. After each window Orbit
+   writes it to flash and notifies a short STATUS
+   `{"v":1,"auth":1,"fw":..,"fwb":..,"ota":1,"got":<bytes so far>}`. The app
+   sends the next window only after `got` reached the end of the last one.
+3. After the last window the app sends `ota=end`. Orbit checks the MD5 and the
+   image and answers `"ota":2` (restarting in 2.5 s) or `"ota":-1`
+   (`check`).
+4. `ota=cancel` stops an update. Other errors: `lost` (the phone that started
+   it disconnected), `timeout` (no data for 20 s), `data` (more bytes than
+   expected), `flash`.
+
+While an update runs Orbit shows its progress, never sleeps, and keeps
+Bluetooth on. A failed or interrupted update leaves the old version running.
+
+After the restart the new version is on trial (ESP-IDF app rollback): it
+confirms itself after running fine for 20 s (display and Bluetooth up). If it
+crashes or restarts before that, or has not confirmed after 2 minutes, Orbit
+goes back to the previous version by itself. The app compares `fwb` after
+reconnecting to tell the person whether the update stuck.
+
+The app only sends files that contain the text `ORBITFW|CatFace|<build>|<version>|`
+(from `version.h`), so no other sketch can be sent by mistake. The GitHub
+Actions build bundles the current CatFace firmware into the app.
 
 ## Versioning
 

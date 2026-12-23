@@ -15,7 +15,7 @@ Arduino sketches for Orbit, a Waveshare ESP32-S3-Touch-AMOLED-1.75 (466x466 roun
 ## Setup
 
 - Arduino IDE, Boards Manager: "esp32 by Espressif Systems" 3.3.13.
-- Board: "ESP32S3 Dev Module", PSRAM: OPI PSRAM, Flash Size: 16MB, USB CDC On Boot: Enabled.
-- Libraries: "GFX Library for Arduino" 1.6.x; CatFace also needs "SensorLib" by Lewis He 0.3.x.
+- Board: "ESP32S3 Dev Module", PSRAM: OPI PSRAM, Flash Size: 16MB, USB CDC On Boot: Enabled, Partition Scheme: "16M Flash (3MB APP/9.9MB FATFS)" (CatFace no longer fits the default 1.2 MB app space).
+- Libraries: "GFX Library for Arduino" 1.6.x; CatFace also needs "SensorLib" by Lewis He 0.3.x and "NimBLE-Arduino" 2.x (Bluetooth for the phone app).
 
 Each sketch's header comment has the details.

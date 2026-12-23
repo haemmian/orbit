@@ -1,0 +1,234 @@
+// ble.h - Orbit's Bluetooth link to the phone app (protocol v1, see
+// protocol/BLE.md). Drop-in replacement for web.h: it uses the same three
+// hooks from CatFace.ino (webStatusJson, webSet, webSetTime), so the firmware
+// only has to call ble::begin(), ble::loop(), ble::start() and ble::stop().
+//
+// Needs the NimBLE-Arduino library (2.x, Library Manager: "NimBLE-Arduino").
+// It is much smaller than the ESP32's built-in BLE library.
+//
+// Power: advertise only while Orbit is awake (call ble::start() on wake and
+// ble::stop() when the screen goes off). Advertising every ~0.6 s costs far
+// less than the AMOLED; a connected, idle phone costs almost nothing.
+//
+// Threading: NimBLE callbacks run in the Bluetooth task. They only queue the
+// command text; ble::loop() runs it on the main loop, so settings and the
+// display are only ever touched from the main loop.
+#pragma once
+#include <Arduino.h>
+#include <NimBLEDevice.h>
+
+// Implemented in CatFace.ino (shared with the website)
+void webStatusJson(String& out);
+bool webSet(const String& key, int value);
+void webSetTime(int64_t unixSeconds, int offsetMinutes);
+
+namespace ble {
+
+const char* NAME = "Orbit-Cat";
+const char* SERVICE_UUID = "4f520001-3508-4858-912b-5322d6695a8f";
+const char* STATUS_UUID = "4f520002-3508-4858-912b-5322d6695a8f";
+const char* COMMAND_UUID = "4f520003-3508-4858-912b-5322d6695a8f";
+constexpr uint32_t NOTIFY_EVERY_MS = 5000;
+constexpr int MAX_LINKS = 3;
+
+NimBLEServer* server = nullptr;
+NimBLECharacteristic* statusChr = nullptr;
+String pin;
+bool advertising = false;
+
+// ---- per-connection state (Bluetooth task and main loop) --------------------
+portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+struct Link { uint16_t handle = 0xffff; bool authed = false; const char* err = nullptr; };
+Link links[MAX_LINKS];
+char statusJson[256] = "{}";   // last authorised status, built on the main loop
+
+// Commands waiting for the main loop
+struct Cmd { uint16_t handle; char text[48]; };
+Cmd queue[8];
+volatile uint8_t qHead = 0, qTail = 0;
+
+int wrongTries = 0;
+uint32_t lockUntil = 0, lastNotifyMs = 0;
+
+Link* findLink(uint16_t h) {
+  for (auto& l : links) if (l.handle == h) return &l;
+  return nullptr;
+}
+
+// What this connection may see
+void statusFor(const Link* l, String& out) {
+  if (l && l->authed) {
+    portENTER_CRITICAL(&mux);
+    out = statusJson;
+    portEXIT_CRITICAL(&mux);
+    return;
+  }
+  out = "{\"v\":1,\"auth\":0";
+  if (l && l->err) { out += ",\"err\":\""; out += l->err; out += "\""; }
+  out += "}";
+}
+
+class ServerCb : public NimBLEServerCallbacks {
+  void onConnect(NimBLEServer* s, NimBLEConnInfo& info) override {
+    portENTER_CRITICAL(&mux);
+    for (auto& l : links) if (l.handle == 0xffff) { l = Link(); l.handle = info.getConnHandle(); break; }
+    portEXIT_CRITICAL(&mux);
+    // Relaxed connection interval (30-60 ms): plenty for settings, low power
+    s->updateConnParams(info.getConnHandle(), 24, 48, 0, 400);
+    if (s->getConnectedCount() < MAX_LINKS && advertising) NimBLEDevice::startAdvertising();
+  }
+  void onDisconnect(NimBLEServer*, NimBLEConnInfo& info, int) override {
+    portENTER_CRITICAL(&mux);
+    if (Link* l = findLink(info.getConnHandle())) *l = Link();
+    portEXIT_CRITICAL(&mux);
+    if (advertising) NimBLEDevice::startAdvertising();
+  }
+};
+
+class StatusCb : public NimBLECharacteristicCallbacks {
+  void onRead(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
+    String s;
+    portENTER_CRITICAL(&mux);
+    Link copy = findLink(info.getConnHandle()) ? *findLink(info.getConnHandle()) : Link();
+    portEXIT_CRITICAL(&mux);
+    statusFor(&copy, s);
+    c->setValue((const uint8_t*)s.c_str(), s.length());
+  }
+};
+
+class CommandCb : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
+    std::string v = c->getValue();
+    uint8_t next = (qHead + 1) % 8;
+    if (next == qTail || v.empty()) return;   // queue full: drop
+    Cmd& cmd = queue[qHead];
+    cmd.handle = info.getConnHandle();
+    size_t n = min(v.size(), sizeof cmd.text - 1);
+    memcpy(cmd.text, v.data(), n);
+    cmd.text[n] = 0;
+    qHead = next;
+  }
+};
+
+void refreshStatus() {
+  String j;
+  webStatusJson(j);                       // {"percent":..,...}
+  String full = "{\"v\":1,\"auth\":1," + j.substring(1);
+  portENTER_CRITICAL(&mux);
+  strlcpy(statusJson, full.c_str(), sizeof statusJson);
+  portEXIT_CRITICAL(&mux);
+}
+
+void notifyAll() {
+  if (!server || !statusChr) return;
+  refreshStatus();
+  for (int i = 0; i < MAX_LINKS; i++) {
+    portENTER_CRITICAL(&mux);
+    Link l = links[i];
+    portEXIT_CRITICAL(&mux);
+    if (l.handle == 0xffff) continue;
+    String s;
+    statusFor(&l, s);
+    statusChr->notify((const uint8_t*)s.c_str(), s.length(), l.handle);
+  }
+  lastNotifyMs = millis();
+}
+
+void runCommand(const Cmd& cmd) {
+  String text = cmd.text;
+  text.trim();
+  int eq = text.indexOf('=');
+  String key = eq < 0 ? text : text.substring(0, eq);
+  String val = eq < 0 ? "" : text.substring(eq + 1);
+
+  portENTER_CRITICAL(&mux);
+  Link* l = findLink(cmd.handle);
+  bool authed = l && l->authed;
+  portEXIT_CRITICAL(&mux);
+  if (!l) return;
+
+  if (key == "pin") {
+    const char* err = nullptr;
+    bool ok = false;
+    if ((int32_t)(lockUntil - millis()) > 0) err = "wait";
+    else if (val != pin) {
+      err = "pin";
+      if (++wrongTries >= 5) { wrongTries = 0; lockUntil = millis() + 30000; err = "wait"; }
+    } else { ok = true; wrongTries = 0; }
+    portENTER_CRITICAL(&mux);
+    if ((l = findLink(cmd.handle))) { l->authed = ok; l->err = err; }
+    portEXIT_CRITICAL(&mux);
+  } else if (!authed) {
+    return;
+  } else if (key == "time") {
+    int comma = val.indexOf(',');
+    int64_t t = atoll(val.c_str());
+    int offset = comma < 0 ? 0 : val.substring(comma + 1).toInt();
+    if (t >= 1700000000LL) webSetTime(t, offset);
+  } else if (key == "bye") {
+    server->disconnect(cmd.handle);
+    return;
+  } else {
+    webSet(key, val.toInt());
+  }
+  notifyAll();
+}
+
+// Once, in setup(). Does not start advertising yet.
+void begin(const String& pinCode) {
+  pin = pinCode;
+  NimBLEDevice::init(NAME);
+  NimBLEDevice::setPower(3);              // dBm; a phone is close by
+  server = NimBLEDevice::createServer();
+  server->setCallbacks(new ServerCb());
+  server->advertiseOnDisconnect(false);   // we decide (only while awake)
+  NimBLEService* svc = server->createService(SERVICE_UUID);
+  statusChr = svc->createCharacteristic(STATUS_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+  statusChr->setCallbacks(new StatusCb());
+  statusChr->setValue("{\"v\":1,\"auth\":0}");
+  NimBLECharacteristic* cmd = svc->createCharacteristic(COMMAND_UUID, NIMBLE_PROPERTY::WRITE);
+  cmd->setCallbacks(new CommandCb());
+  server->start();
+
+  // 128-bit service UUID in the advertisement, the name in the scan response
+  // (both together would not fit in 31 bytes).
+  NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
+  NimBLEAdvertisementData data, scan;
+  data.setFlags(BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP);
+  data.addServiceUUID(SERVICE_UUID);
+  scan.setName(NAME);
+  adv->setAdvertisementData(data);
+  adv->setScanResponseData(scan);
+  adv->setMinInterval(800);               // x 0.625 ms = 500 ms
+  adv->setMaxInterval(1000);              // 625 ms
+}
+
+// Orbit is awake: let the phone find it.
+void start() {
+  if (!server || advertising) return;
+  advertising = true;
+  NimBLEDevice::startAdvertising();
+}
+
+// Screen off: stop advertising and let go of the phone. The app reconnects
+// by itself once Orbit wakes up again.
+void stop() {
+  if (!server || !advertising) return;
+  advertising = false;
+  NimBLEDevice::stopAdvertising();
+  for (auto& l : links) if (l.handle != 0xffff) server->disconnect(l.handle);
+}
+
+int phones() { return server ? server->getConnectedCount() : 0; }
+
+// Every loop() pass.
+void loop() {
+  while (qTail != qHead) {
+    Cmd c = queue[qTail];
+    qTail = (qTail + 1) % 8;
+    runCommand(c);
+  }
+  if (phones() > 0 && millis() - lastNotifyMs > NOTIFY_EVERY_MS) notifyAll();
+}
+
+}  // namespace ble

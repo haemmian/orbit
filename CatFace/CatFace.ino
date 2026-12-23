@@ -29,6 +29,7 @@
 #include "audio.h"
 #include "board.h"
 #include "web.h"
+#include "ble.h"      // Bluetooth link to the phone app (protocol/BLE.md)
 #include "orbitqr.h"
 
 // ---- Board pins (Waveshare 1.75 pin_config.h)
@@ -198,6 +199,7 @@ void wakeUp(uint32_t now) {
     imu.lowPower(false);
     audio::enabled = true;
     screen = Screen::Face;
+    ble::start();
   }
   gfx->setBrightness(brightness());
 }
@@ -220,9 +222,9 @@ void webStatusJson(String& out) {
   char buf[220];
   snprintf(buf, sizeof buf,
            "{\"percent\":%d,\"charging\":%d,\"usb\":%d,\"mv\":%d,\"brightness\":%d,"
-           "\"sleep\":%d,\"hearing\":%d,\"time\":\"%s\",\"mood\":%d}",
+           "\"sleep\":%d,\"hearing\":%d,\"time\":\"%s\",\"mood\":%d,\"fullin\":%d}",
            battery.percent, battery.charging, battery.usb, battery.millivolts, settings.brightness,
-           settings.sleep, settings.hearing, tm, (int)mood);
+           settings.sleep, settings.hearing, tm, (int)mood, battery.fullInMin);
   out = buf;
 }
 bool webSet(const String& key, int v) {
@@ -411,12 +413,39 @@ void setup() {
 
   audio::begin();
 
+  ble::begin(WEB_PIN);   // same PIN as the website
+  ble::start();
+
   lastUs = micros();
   lastActiveMs = millis();
   nextBlinkMs = millis() + 2000;
 }
 
 static bool qrModule(const uint8_t* q, int x, int y) { return orbitqr_getModule(q, x, y); }
+
+// Time to 100 %: how fast the % climbed over the last few points while charging.
+// The first estimate shows after the % has gone up twice (a few minutes). The last
+// ~15 % charge slower, so it adds a little for those.
+void estimateFull(uint32_t now) {
+  static uint32_t stepMs[6];
+  static int stepPct[6], nSteps = 0, lastPct = -1;
+  if (!battery.charging || battery.percent < 0) { nSteps = 0; lastPct = -1; battery.fullInMin = -1; return; }
+  if (lastPct >= 0 && battery.percent > lastPct) {
+    if (nSteps == 6) {
+      for (int i = 0; i < 5; i++) { stepMs[i] = stepMs[i + 1]; stepPct[i] = stepPct[i + 1]; }
+      nSteps = 5;
+    }
+    stepMs[nSteps] = now; stepPct[nSteps] = battery.percent; nSteps++;
+  }
+  if (lastPct < 0 || battery.percent > lastPct) lastPct = battery.percent;
+  battery.fullInMin = -1;
+  if (nSteps < 2) return;
+  float msPerPct = (stepMs[nSteps - 1] - stepMs[0]) / (float)(stepPct[nSteps - 1] - stepPct[0]);
+  int left = 100 - battery.percent;
+  float slowPart = fminf(left, 15);   // above 85 %: about half the speed
+  float ms = (left + slowPart) * msPerPct;
+  battery.fullInMin = (int)(ms / 60000.f + 0.5f);
+}
 
 void loop() {
   uint32_t nowUs = micros();
@@ -426,6 +455,7 @@ void loop() {
   uint32_t now = millis();
 
   web::loop();
+  ble::loop();
   readMotion(now, dt);
   readTouch(now);
   if (audio::takeLoud() && power == AWAKE && settings.hearing) {
@@ -434,6 +464,7 @@ void loop() {
   if (now - batteryReadMs > 2000) {
     batteryReadMs = now;
     battery = board::readBattery();
+    estimateFull(now);
   }
 
   // ---- Wi-Fi: off a minute after leaving the Website page, unless a phone is on it.
@@ -451,6 +482,7 @@ void loop() {
     audio::enabled = false;
     audio::purr = false;
     if (web::phones() == 0) web::stop();
+    ble::stop();   // the app reconnects by itself when Orbit wakes up
   }
   if (power == OFF) {
     // On battery, sleep the chip between checks. On USB, stay awake so the USB

@@ -6,6 +6,16 @@ const serviceUuid = '4f520001-3508-4858-912b-5322d6695a8f';
 const statusUuid = '4f520002-3508-4858-912b-5322d6695a8f';
 const commandUuid = '4f520003-3508-4858-912b-5322d6695a8f';
 const otaUuid = '4f520004-3508-4858-912b-5322d6695a8f'; // firmware bytes (write without response)
+const photoUuid = '4f520008-3508-4858-912b-5322d6695a8f'; // photo JPEG pieces (Orbit 1.4 and later)
+
+/// Orbit's photos are square JPEGs of this many pixels (CatFace/photo_ui.h PHOTO_N).
+const photoSize = 464;
+
+/// Largest photo JPEG Orbit takes (CatFace/photo.h JPG_MAX).
+const photoMaxBytes = 160 * 1024;
+
+/// How the photo moves on Orbit, by the number Orbit uses (spin=0..4).
+const spinLabels = ['Still', 'Slow', 'Medium', 'Fast', 'Stay upright'];
 
 /// Bytes Orbit takes before it says "go on" (ota.h WINDOW).
 const otaWindow = 16384;
@@ -34,6 +44,9 @@ class OrbitStatus {
   final String firmware; // e.g. "1.1", "" = too old for wireless updates
   final int firmwareBuild; // 0 = too old for wireless updates
   final bool onTrial; // a new version just started and checks itself
+  final int photoKey; // the photo Orbit shows, 0 = none
+  final int spin; // 0..4, see spinLabels
+  final String? photoError; // why the last photo did not arrive
 
   const OrbitStatus({
     this.authed = false,
@@ -51,6 +64,9 @@ class OrbitStatus {
     this.firmware = '',
     this.firmwareBuild = 0,
     this.onTrial = false,
+    this.photoKey = 0,
+    this.spin = 1,
+    this.photoError,
   });
 
   factory OrbitStatus.fromJson(Map<String, dynamic> j) {
@@ -71,6 +87,9 @@ class OrbitStatus {
       firmware: (j['fw'] as String?) ?? '',
       firmwareBuild: i('fwb', 0),
       onTrial: i('trial', 0) == 1,
+      photoKey: i('pho', 0),
+      spin: i('spin', 1).clamp(0, 4),
+      photoError: j['phoerr'] as String?,
     );
   }
 
@@ -120,6 +139,8 @@ class Cmd {
   static String otaBegin(int size, String md5) => 'ota=begin,$size,$md5';
   static const otaEnd = 'ota=end';
   static const otaCancel = 'ota=cancel';
+  static String spin(int i) => 'spin=$i';
+  static const removePhoto = 'photo=0';
 }
 
 /// Update progress from a STATUS message (keys ota, got, otaerr).

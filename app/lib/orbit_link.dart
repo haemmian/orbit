@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -34,11 +35,17 @@ class OrbitLink extends ChangeNotifier {
   int? _expectBuild; // build Orbit should run after the restart
   OtaProgress? _ota;
   final _statusTick = StreamController<void>.broadcast();
+  int _statusCount = 0; // STATUS messages so far (to tell new news from old)
 
   BleDevice? _device;
   BleCharacteristic? _status;
   BleCharacteristic? _command;
   BleCharacteristic? _otaData;
+  BleCharacteristic? _photo;
+
+  // ---- photo ----
+  bool sendingPhoto = false;
+  double photoProgress = 0; // 0..1
   StreamSubscription? _scanSub, _connSub, _valueSub, _availSub;
   Timer? _scanTimer, _retryTimer;
   String? _savedId, _savedPin;
@@ -169,6 +176,11 @@ class OrbitLink extends ChangeNotifier {
       } catch (_) {
         _otaData = null; // an older Orbit without wireless updates
       }
+      try {
+        _photo = await d.getCharacteristic(photoUuid, service: serviceUuid);
+      } catch (_) {
+        _photo = null; // Orbit 1.3 or older: no photos yet
+      }
       _valueSub?.cancel();
       _valueSub = _status!.onValueReceived.listen(_onStatusBytes);
       await _status!.notifications.subscribe();
@@ -224,7 +236,7 @@ class OrbitLink extends ChangeNotifier {
     _valueSub?.cancel();
     _connSub?.cancel();
     _valueSub = _connSub = null;
-    _status = _command = _otaData = null;
+    _status = _command = _otaData = _photo = null;
   }
 
   Future<void> disconnect() async {
@@ -267,6 +279,7 @@ class OrbitLink extends ChangeNotifier {
       return;
     }
     _ota = OtaProgress.fromJson(j);
+    _statusCount++;
     // While an update runs Orbit sends short messages without battery etc.:
     // keep the last full status then.
     if (j.containsKey('percent') || (j['auth'] as num?)?.toInt() != 1) {
@@ -324,6 +337,105 @@ class OrbitLink extends ChangeNotifier {
   Future<void> setHearing(bool on) => _send(Cmd.hearing(on));
   Future<void> wakeCat() => _send(Cmd.wake);
   Future<void> setClock() => _send(Cmd.time(DateTime.now()));
+  Future<void> setSpin(int i) => _send(Cmd.spin(i));
+  Future<void> removePhoto() => _send(Cmd.removePhoto);
+
+  // ---- photo ---------------------------------------------------------------------
+
+  /// This Orbit can show photos (firmware 1.4 or later).
+  bool get canShowPhotos => _photo != null;
+
+  /// Send a photo ([jpg]: photoSize x photoSize JPEG) to Orbit. Returns null
+  /// when Orbit shows it, else a sentence for the person. The photo goes
+  /// straight to Orbit over Bluetooth and nowhere else.
+  Future<String?> sendPhoto(Uint8List jpg) async {
+    if (sendingPhoto) return 'A photo is on its way already.';
+    if (state != LinkState.ready || _photo == null) {
+      return 'Orbit is not connected. Touch Orbit so it wakes up, then try again.';
+    }
+    if (jpg.length > photoMaxBytes) return 'This photo is too big for Orbit. Try another one.';
+    sendingPhoto = true;
+    photoProgress = 0;
+    notifyListeners();
+    final android = !kIsWeb && Platform.isAndroid;
+    if (android) {
+      try {
+        await UniversalBle.requestConnectionPriority(_device!.deviceId, BleConnectionPriority.highPerformance);
+      } catch (_) {}
+    }
+    String? problem;
+    try {
+      // Fast first; if a piece got lost, once more slowly (every piece confirmed).
+      problem = await _sendPhotoOnce(jpg, careful: false);
+      if (problem == 'data') {
+        photoProgress = 0;
+        notifyListeners();
+        problem = await _sendPhotoOnce(jpg, careful: true);
+      }
+    } catch (_) {
+      problem = 'lost';
+    }
+    if (android && _device != null) {
+      try {
+        await UniversalBle.requestConnectionPriority(_device!.deviceId, BleConnectionPriority.balanced);
+      } catch (_) {}
+    }
+    sendingPhoto = false;
+    notifyListeners();
+    return switch (problem) {
+      null => null,
+      'lost' => 'The phone and Orbit lost each other. Keep the phone close to Orbit and try again.',
+      'busy' => 'Orbit is still busy with the last photo. Try again in a moment.',
+      'size' => 'This photo is too big for Orbit. Try another one.',
+      _ => 'The photo did not arrive in one piece. Try again.',
+    };
+  }
+
+  Future<String?> _sendPhotoOnce(Uint8List jpg, {required bool careful}) async {
+    final d = _device, c = _photo;
+    if (d == null || c == null) return 'lost';
+    var mtu = 23;
+    try {
+      mtu = await d.requestMtu(247);
+    } catch (_) {}
+    final piece = (mtu - 3 - 5).clamp(15, 239);
+    final key = 1 + Random().nextInt(999999);
+    Uint8List le(int v) => Uint8List.fromList([v & 255, (v >> 8) & 255, (v >> 16) & 255, (v >> 24) & 255]);
+
+    await c.write(Uint8List.fromList([0x42, ...le(key), ...le(jpg.length)]), withResponse: true); // 'B'
+    var n = 0;
+    for (var off = 0; off < jpg.length; off += piece) {
+      if (state != LinkState.ready) return 'lost';
+      final end = min(off + piece, jpg.length);
+      final bytes = Uint8List.fromList([0x44, ...le(off), ...jpg.sublist(off, end)]); // 'D'
+      // Every 16th piece waits for Orbit's answer, so the phone never runs ahead.
+      final confirm = careful || ++n % 16 == 0;
+      await c.write(bytes, withResponse: confirm);
+      if (confirm) {
+        photoProgress = end / jpg.length;
+        notifyListeners();
+      }
+    }
+    await c.write(Uint8List.fromList([0x45, ...le(key)]), withResponse: true); // 'E'
+    photoProgress = 1;
+    notifyListeners();
+    // Orbit decodes and saves it, then tells us in STATUS (an error only counts
+    // if it came after this photo ended).
+    final seen = _statusCount;
+    final ok = await _waitFor(
+        () =>
+            status.photoKey == key ||
+            (status.photoError != null && _statusCount > seen) ||
+            state != LinkState.ready,
+        const Duration(seconds: 15));
+    if (state != LinkState.ready) return 'lost';
+    if (status.photoKey == key) return null;
+    if (!ok) {
+      await _readStatus();
+      if (status.photoKey == key) return null;
+    }
+    return status.photoError ?? 'data';
+  }
 
   Future<void> _send(String text) async {
     try {

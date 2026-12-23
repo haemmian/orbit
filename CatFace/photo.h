@@ -34,6 +34,7 @@ uint8_t* jpg = nullptr;      // photo as it arrives (PSRAM)
 uint32_t jpgKey = 0, jpgLen = 0, jpgGot = 0;
 volatile bool jpgReady = false;
 volatile const char* rxErr = nullptr;
+volatile bool rxStarted = false;   // a new photo began: forget the last error
 
 static uint32_t rd32(const uint8_t* p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 
@@ -89,6 +90,7 @@ void onData(const uint8_t* d, size_t n) {
       jpgLen = rd32(d + 5);
       jpgGot = 0;
       rxErr = nullptr;
+      rxStarted = true;
       if (jpgLen > JPG_MAX) { jpgLen = 0; rxErr = "size"; }
     } else {
       rxErr = "busy";
@@ -127,6 +129,7 @@ void clear() {
 // Every loop() pass. Returns true when a new photo just arrived (show it).
 // The caller saves shownKey in Preferences.
 bool loop() {
+  if (rxStarted) { rxStarted = false; if (err) { err = nullptr; changed = true; } }
   if (rxErr && rxErr != err) { err = (const char*)rxErr; changed = true; }
   if (!jpgReady) return false;
   uint32_t t0 = millis();

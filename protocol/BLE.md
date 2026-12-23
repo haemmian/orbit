@@ -31,6 +31,7 @@ All values are UTF-8 text.
 | OTA | `4f520004-3508-4858-912b-5322d6695a8f` | write without response (firmware bytes) |
 | MUSIC | `4f520006-3508-4858-912b-5322d6695a8f` | write, notify |
 | ART | `4f520007-3508-4858-912b-5322d6695a8f` | write, write without response |
+| PHOTO | `4f520008-3508-4858-912b-5322d6695a8f` | write, write without response (firmware 1.4+) |
 
 ### STATUS (Orbit -> phone)
 
@@ -80,6 +81,8 @@ One `key=value` per write:
 | `hearing=0/1` | react to sounds |
 | `time=<unix seconds>,<UTC offset in minutes>` | set Orbit's clock, e.g. `time=1798034700,60` |
 | `wake=1` | wake the cat up if it is sleepy or asleep (screen still on); it wakes up happy |
+| `spin=0..4` | how the photo moves: still, slow (60 s a turn), medium (20 s), fast (8 s), stay upright (follows gravity); saved |
+| `photo=0` | remove the photo from Orbit |
 | `bye` | the phone is done; Orbit may disconnect |
 
 Everything but `pin` is ignored until the PIN was accepted on this
@@ -185,6 +188,29 @@ Orbit-Cat?"), then gets the title, artist and play state, and sends the
 buttons as AMS remote commands. AMS has no cover, so Orbit shows a note.
 If pairing gets stuck after reflashing Orbit, forget Orbit-Cat in the
 iPhone's Bluetooth settings and connect again.
+
+## Photo
+
+The app lets the person pick a picture, move and zoom it under a round
+window, and sends the part inside as a baseline JPEG of exactly 464 x 464
+pixels (29 whole 16-pixel blocks), at most 160 KB (40-90 KB at quality 88),
+to **PHOTO**, with the same `B` / `D` / `E` pieces as ART (key, length,
+offset, little endian). The app sends pieces without response and every 16th
+with response, so it never runs ahead; if a piece went missing it sends the
+whole photo once more, every piece with response.
+
+Orbit decodes it, shows it at once on the photo screen (round, with a thin
+red rim, stretched 466/464) and keeps the JPEG in its flash (FFat,
+`/photo.jpg`), so it is still there after a restart. Swipe up from the cat to
+see it, down to go back. The photo never leaves the phone and Orbit.
+
+STATUS then has `"pho":<key>` (0 = no photo) and `"spin":0..4`. If a photo
+did not arrive, `"phoerr"` says why: `data` (a piece missing), `jpeg` (could
+not decode), `size` (too big), `busy` (the last one was still decoding).
+Orbit notifies STATUS as soon as `pho` or `phoerr` changes.
+
+The photo screen follows the normal screen-off timer; a new photo counts as
+activity, like a setting change.
 
 ## Versioning
 

@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Orbit lets you choose a photo to show on your Orbit. It stays on your phone and Orbit.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Orbit uses Bluetooth to talk to your Orbit cat.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>

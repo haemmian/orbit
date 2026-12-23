@@ -174,6 +174,9 @@ class OtaProgress {
         'check' || 'md5' || 'short' || 'data' => 'The new version did not arrive in one piece. Try again.',
         'busy' || 'trial' => 'Orbit is still busy with the last update. Wait a minute and try again.',
         'cancel' => 'The update was stopped.',
+        'nothing' => 'Orbit did not receive anything. The phone may remember an older Orbit. '
+            'On an iPhone: Settings > Bluetooth > Orbit-Cat > (i) > Forget This Device. '
+            'On Android: turn Bluetooth off and on. Then open the app again and try once more.',
         _ => 'The update stopped${e == null ? '' : ' ($e)'}. Try again.',
       };
 }

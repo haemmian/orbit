@@ -519,13 +519,23 @@ class OrbitLink extends ChangeNotifier {
           final q = (p + chunk).clamp(0, end);
           sends.add(data.write(img.bytes.sublist(p, q), withResponse: false));
         }
-        await Future.wait(sends);
+        // A write the phone can't deliver (e.g. it remembers an older list of
+        // Orbit's characteristics) can hang forever: give up after a while.
+        var sent = true;
+        try {
+          await Future.wait(sends).timeout(const Duration(seconds: 20));
+        } on TimeoutException {
+          sent = false;
+        }
         // Orbit says "got it" after writing each window to its memory.
-        final ok = await _waitFor(
-            () => _otaFailed || (_ota?.got ?? 0) >= end || state != LinkState.ready,
-            const Duration(seconds: 15));
+        final ok = sent &&
+            await _waitFor(
+                () => _otaFailed || (_ota?.got ?? 0) >= end || state != LinkState.ready,
+                const Duration(seconds: 15));
         if (state != LinkState.ready) throw _OtaStop('lost');
-        if (!ok || _otaFailed) throw _OtaStop(_ota?.error ?? 'timeout');
+        if (_otaFailed) throw _OtaStop(_ota?.error ?? 'timeout');
+        // Nothing at all arrived: the phone writes to the wrong place.
+        if (!ok) throw _OtaStop(off == 0 ? 'nothing' : 'timeout');
         updateProgress = end / img.size;
         notifyListeners();
       }

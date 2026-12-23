@@ -329,6 +329,12 @@ void begin(const String& pinCode) {
   NimBLECharacteristic* otaChr = svc->createCharacteristic(OTA_UUID, NIMBLE_PROPERTY::WRITE_NR);
   otaChr->setCallbacks(new OtaCb());
   server->start();
+  // Tell phones that remember Orbit's characteristics from another version (a
+  // paired iPhone keeps that list) to read them again. NimBLE also delivers this
+  // to paired phones that are not connected now, when they come back. Without
+  // it, a phone can write to characteristics an older/newer version has
+  // elsewhere, e.g. an update that stays at 0 %.
+  server->sendServiceChangedIndication();
 
   // 128-bit service UUID in the advertisement, the name in the scan response
   // (both together would not fit in 31 bytes).

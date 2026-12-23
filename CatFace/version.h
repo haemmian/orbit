@@ -3,8 +3,8 @@
 // the phone app offers an update when its bundled firmware has a higher build.
 #pragma once
 
-#define ORBIT_FW_VERSION "1.5"
-#define ORBIT_FW_BUILD 6
+#define ORBIT_FW_VERSION "1.6"
+#define ORBIT_FW_BUILD 7
 
 // The phone app looks for this text inside a .bin before it sends it, so only
 // CatFace firmware (not WaterPuck or some other sketch) can go over the air.

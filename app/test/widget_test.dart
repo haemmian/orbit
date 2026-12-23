@@ -1,3 +1,4 @@
+import 'package:orbit_app/app_version.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orbit_app/protocol.dart';
 
@@ -46,5 +47,10 @@ void main() {
     expect(OrbitStatus.fromJson({'auth': 1, 'mood': 1}).canWake, true);
     expect(OrbitStatus.fromJson({'auth': 1, 'mood': 3}).canWake, false);
     expect(Cmd.wake, 'wake=1');
+  });
+
+  test('version line', () {
+    expect(versionsLine('', 0), appVersionLabel);
+    expect(versionsLine('1.3', 4), '$appVersionLabel  ·  Orbit 1.3 (build 4)');
   });
 }

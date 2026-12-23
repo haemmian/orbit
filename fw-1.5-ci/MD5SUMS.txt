@@ -1,0 +1,4 @@
+8ee5ed765784ace5489375e2a17963de  CatFace.ino.bin
+8255f2238b0b308fca8c050867de3eb1  CatFace.ino.elf
+1f3bfe2b68699b2f20743ff8201a4ff6  CatFace.ino.merged.bin
+c3bb953f2496d2eb3c7252afeb8bf56b  SHA256SUMS.txt

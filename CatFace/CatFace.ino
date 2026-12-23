@@ -291,7 +291,13 @@ void renderBegin() {
 struct FrameStats { uint32_t frames = 0, frameUs = 0, sendUs = 0, drawUs = 0; } frameStats;
 
 void drawFrame(const cat::FaceState& s, const cat::WatchView& w,
-               const cat::MusicView& m, float slashT, const cat::PhotoView& ph = cat::PhotoView()) {
+               const cat::MusicView& m, float slashT, const cat::PhotoView& ph = cat::PhotoView(),
+               uint16_t* into = nullptr) {
+  // into: a whole N x N frame (PSRAM) to draw into instead of the panel (page slides).
+  auto send = [&](int y, const uint16_t* buf, int rows) {
+    if (into) memcpy(into + y * cat::N, buf, cat::N * rows * 2);
+    else gfx->draw16bitRGBBitmap(0, y, (uint16_t*)buf, cat::N, rows);
+  };
   const uint32_t t0 = micros();
   FrameJob j{&s, &w, &m, &ph, slashT, millis() / 1000.0f,
              fminf(1.f, (millis() - screenSinceMs) / 260.0f)};
@@ -302,7 +308,7 @@ void drawFrame(const cat::FaceState& s, const cat::WatchView& w,
       StripMsg msg;
       xQueueReceive(readyQ, &msg, portMAX_DELAY);
       const uint32_t s0 = micros();
-      gfx->draw16bitRGBBitmap(0, msg.y, stripBufs[msg.buf], cat::N, msg.rows);
+      send(msg.y, stripBufs[msg.buf], msg.rows);
       sendUs += micros() - s0;
       xQueueSend(freeQ, &msg.buf, portMAX_DELAY);
     }
@@ -315,7 +321,7 @@ void drawFrame(const cat::FaceState& s, const cat::WatchView& w,
       renderStrip(j, stripBufs[0], y, rows);
       const uint32_t s0 = micros();
       drawUs += s0 - d0;
-      gfx->draw16bitRGBBitmap(0, y, stripBufs[0], cat::N, rows);
+      send(y, stripBufs[0], rows);
       sendUs += micros() - s0;
     }
     frameStats.drawUs += drawUs;

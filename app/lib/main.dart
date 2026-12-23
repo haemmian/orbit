@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'music_card.dart';
 import 'orbit_link.dart';
 import 'protocol.dart';
 import 'style.dart';
@@ -211,6 +212,7 @@ class Dashboard extends StatelessWidget {
           ],
         ]),
       ),
+      const MusicCard(),
       if (s.lowBattery)
         const SlantCard(
           title: 'HUNGRY',
@@ -319,6 +321,7 @@ class HowToCard extends StatelessWidget {
     (Icons.favorite, 'Pet the cat', 'Slowly stroke the screen, or rest a finger on it. It purrs.'),
     (Icons.swipe_down, 'Menu', 'Swipe down: Settings, Website and Battery. Tap a block to open it.'),
     (Icons.swipe_left, 'Watch', 'Swipe left from the cat. Swipe right to come back.'),
+    (Icons.music_note, 'Music', 'A new song on the phone shows on Orbit for a minute. Swipe right from the cat to see it again.'),
     (Icons.swipe_up, 'Back', 'Swipe up on any menu page. Pages also go back by themselves.'),
     (Icons.screen_rotation, 'Play', 'Tilt Orbit and the eyes follow. Shake it and it gets dizzy.'),
     (Icons.battery_charging_full, 'Charge', 'Plug in any USB-C charger. A sad cat with a red battery means "feed me".'),

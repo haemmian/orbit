@@ -68,8 +68,11 @@ constexpr uint32_t MUSIC_SHOW_S = 60;
 constexpr uint32_t MUSIC_WAIT_PHONE_MS = 12000;
 // The music screen only changes when the song does: redraw it this often.
 constexpr uint32_t MUSIC_FRAME_MS = 1000;
-// Photo screen: frame time while it turns (the turning is smooth at ~20 fps).
-constexpr uint32_t PHOTO_FRAME_MS = 50;
+// Photo screen: frame time while it turns. 25 ms = at most 40 fps; Orbit draws
+// as fast as it can below that. While a photo turns (and only then) the CPU
+// runs at full speed, PHOTO_CPU_MHZ.
+constexpr uint32_t PHOTO_FRAME_MS = 25;
+constexpr uint32_t PHOTO_CPU_MHZ = 240;
 
 // Touch: if swipes or taps come out mirrored, flip these.
 constexpr bool TOUCH_MIRROR_X = false, TOUCH_MIRROR_Y = false;
@@ -101,9 +104,13 @@ Arduino_DataBus* bus = new Arduino_ESP32QSPI(PIN_QSPI_CS, PIN_QSPI_CLK,
     PIN_QSPI_D0, PIN_QSPI_D1, PIN_QSPI_D2, PIN_QSPI_D3);
 Arduino_CO5300* gfx = new Arduino_CO5300(bus, PIN_AMOLED_RST, 0, cat::N, cat::N, 6, 0, 0, 0);
 
-// The frame is drawn in horizontal strips into a small buffer, then pushed.
+// The frame is drawn in horizontal strips. A small render task on the second
+// core (core 0) draws the next strip while the main loop (core 1) sends the
+// last one to the panel, so a frame takes about as long as the slower of the
+// two instead of both added up. Two strip buffers take turns.
 constexpr int STRIP = 34;                // rows per push; must be even for this panel
-static uint16_t stripBuf[cat::N * STRIP];   // ~31 KB in fast internal RAM
+constexpr int NSTRIPBUF = 2;
+static uint16_t stripBufs[NSTRIPBUF][cat::N * STRIP];   // 2 x ~31 KB in fast internal RAM
 
 Qmi8658 imu;
 TouchDrvCST92xx touch;
@@ -195,14 +202,29 @@ void saveSettings() {
   prefs.putBool("hear", settings.hearing);
 }
 
-void drawFrame(const cat::FaceState& s, const cat::WatchView& w,
-               const cat::MusicView& m, float slashT, const cat::PhotoView& ph = cat::PhotoView()) {
-  cat::Strip strip{stripBuf};
-  const float t = millis() / 1000.0f;
-  const float appear = fminf(1.f, (millis() - screenSinceMs) / 260.0f);
-  for (int y = 0; y < cat::N; y += STRIP) {
-    int rows = min(STRIP, cat::N - y);
-    for (int i = 0; i < cat::N * rows; i++) stripBuf[i] = colors.bg;
+// What one frame shows. Filled by drawFrame() on the main loop; the render
+// task only reads it (and the globals below) while drawFrame() waits for it.
+struct FrameJob {
+  const cat::FaceState* s;
+  const cat::WatchView* w;
+  const cat::MusicView* m;
+  const cat::PhotoView* ph;
+  float slashT, t, appear;
+};
+
+// Draws rows [y, y + rows) of the frame into buf.
+void renderStrip(const FrameJob& j, uint16_t* buf, int y, int rows) {
+  cat::Strip strip{buf};
+  // Screens that paint every visible pixel themselves skip clearing the strip.
+  const bool full = screen == Screen::Photo && cat::photoFillsScreen(*j.ph);
+  if (!full)
+    for (int i = 0; i < cat::N * rows; i++) buf[i] = colors.bg;
+  {
+    const auto& s = *j.s;
+    const auto& w = *j.w;
+    const auto& m = *j.m;
+    const auto& ph = *j.ph;
+    const float t = j.t, appear = j.appear, slashT = j.slashT;
     cat::Pen<cat::Strip> pen{&strip, FACE_ROTATION, y, y + rows};
     switch (screen) {
       case Screen::Face:
@@ -225,14 +247,97 @@ void drawFrame(const cat::FaceState& s, const cat::WatchView& w,
       }
     }
     if (screen != Screen::Face) cat::slash(pen, slashT, colors);
-    gfx->draw16bitRGBBitmap(0, y, stripBuf, cat::N, rows);
   }
+}
+
+// ---- Render task (core 0) -------------------------------------------------------
+struct StripMsg { uint8_t buf; int16_t y, rows; };
+QueueHandle_t jobQ = nullptr, readyQ = nullptr, freeQ = nullptr;
+TaskHandle_t renderTask = nullptr;
+volatile uint32_t renderBusyUs = 0;   // last frame: time core 0 spent drawing
+
+void renderLoop(void*) {
+  for (;;) {
+    FrameJob j;
+    xQueueReceive(jobQ, &j, portMAX_DELAY);
+    uint32_t busy = 0;
+    for (int y = 0; y < cat::N; y += STRIP) {
+      uint8_t b;
+      xQueueReceive(freeQ, &b, portMAX_DELAY);
+      const int rows = min(STRIP, cat::N - y);
+      const uint32_t t0 = micros();
+      renderStrip(j, stripBufs[b], y, rows);
+      busy += micros() - t0;
+      StripMsg msg{b, (int16_t)y, (int16_t)rows};
+      xQueueSend(readyQ, &msg, portMAX_DELAY);
+    }
+    renderBusyUs = busy;
+  }
+}
+
+void renderBegin() {
+  jobQ = xQueueCreate(1, sizeof(FrameJob));
+  readyQ = xQueueCreate(NSTRIPBUF, sizeof(StripMsg));
+  freeQ = xQueueCreate(NSTRIPBUF, sizeof(uint8_t));
+  if (!jobQ || !readyQ || !freeQ) return;
+  for (uint8_t b = 0; b < NSTRIPBUF; b++) xQueueSend(freeQ, &b, 0);
+  // Priority 1 on core 0: Bluetooth's tasks there have higher priority and
+  // always come first. 8 KB stack: the drawing code keeps small buffers on it.
+  if (xTaskCreatePinnedToCore(renderLoop, "render", 8192, nullptr, 1, &renderTask, 0) != pdPASS)
+    renderTask = nullptr;
+}
+
+// Frame timing, printed with the frame rate every 5 s (see the end of loop()).
+struct FrameStats { uint32_t frames = 0, frameUs = 0, sendUs = 0, drawUs = 0; } frameStats;
+
+void drawFrame(const cat::FaceState& s, const cat::WatchView& w,
+               const cat::MusicView& m, float slashT, const cat::PhotoView& ph = cat::PhotoView()) {
+  const uint32_t t0 = micros();
+  FrameJob j{&s, &w, &m, &ph, slashT, millis() / 1000.0f,
+             fminf(1.f, (millis() - screenSinceMs) / 260.0f)};
+  uint32_t sendUs = 0;
+  if (renderTask) {
+    xQueueSend(jobQ, &j, portMAX_DELAY);
+    for (int y = 0; y < cat::N; y += STRIP) {
+      StripMsg msg;
+      xQueueReceive(readyQ, &msg, portMAX_DELAY);
+      const uint32_t s0 = micros();
+      gfx->draw16bitRGBBitmap(0, msg.y, stripBufs[msg.buf], cat::N, msg.rows);
+      sendUs += micros() - s0;
+      xQueueSend(freeQ, &msg.buf, portMAX_DELAY);
+    }
+    frameStats.drawUs += renderBusyUs;
+  } else {   // no render task (out of memory): draw and send one after the other
+    uint32_t drawUs = 0;
+    for (int y = 0; y < cat::N; y += STRIP) {
+      const int rows = min(STRIP, cat::N - y);
+      const uint32_t d0 = micros();
+      renderStrip(j, stripBufs[0], y, rows);
+      const uint32_t s0 = micros();
+      drawUs += s0 - d0;
+      gfx->draw16bitRGBBitmap(0, y, stripBufs[0], cat::N, rows);
+      sendUs += micros() - s0;
+    }
+    frameStats.drawUs += drawUs;
+  }
+  frameStats.frames++;
+  frameStats.sendUs += sendUs;
+  frameStats.frameUs += micros() - t0;
+}
+
+// CPU clock: CPU_MHZ normally, PHOTO_CPU_MHZ while a photo turns, OFF_CPU_MHZ
+// with the screen off. Only changed between frames (never while core 0 draws).
+uint32_t cpuMhz = 0;
+void setCpu(uint32_t mhz) {
+  if (mhz == cpuMhz) return;
+  setCpuFrequencyMhz(mhz);
+  cpuMhz = mhz;
 }
 
 void wakeUp(uint32_t now) {
   if (power == OFF) {
     power = AWAKE;
-    setCpuFrequencyMhz(CPU_MHZ);
+    setCpu(CPU_MHZ);
     gfx->displayOn();          // out of the panel's sleep mode
     imu.lowPower(false);
     audio::wake();
@@ -459,13 +564,14 @@ void updateHearts(uint32_t now, float dt, bool spawn) {
 }
 
 void setup() {
-  setCpuFrequencyMhz(CPU_MHZ);   // full speed (240) only adds heat
+  setCpu(CPU_MHZ);   // full speed (240) only adds heat; only while a photo turns
   Serial.begin(115200);
   ota::checkBoot();   // a just-installed version starts "on trial" (see ota.h)
   Serial.println(ORBIT_FW_MARKER);
   loadSettings();
 
   displayOk = gfx->begin(80000000);
+  renderBegin();   // drawing on core 0 while core 1 sends (see drawFrame)
   if (!displayOk) Serial.println("Display did not start.");
   gfx->fillScreen(0x0000);
   gfx->setBrightness(brightness());
@@ -608,7 +714,7 @@ void loop() {
     imu.lowPower(true);
     audio::sleep();            // microphone (and speaker) chips off
     ble::stop();   // the app reconnects by itself when Orbit wakes up
-    setCpuFrequencyMhz(OFF_CPU_MHZ);
+    setCpu(OFF_CPU_MHZ);
   }
   if (power == OFF) {
     // On battery, sleep the chip between checks. On USB, stay awake so the USB
@@ -785,6 +891,8 @@ void loop() {
     if (draw) drawnMs = now;
   }
 
+  // Full speed only while a photo turns on a lit screen; everything else at CPU_MHZ.
+  setCpu(screen == Screen::Photo && pv.img && photo::spin != cat::SPIN_STILL ? PHOTO_CPU_MHZ : CPU_MHZ);
   if (draw) drawFrame(s, w, mv, slashT, pv);
 
   // Frame cap: about 30 fps awake, 10 fps while the cat sleeps. The rest of the
@@ -801,10 +909,20 @@ void loop() {
     if (spent < frameMs) delay(frameMs - spent);
   }
 
-  static uint32_t frames = 0, fpsT = 0;
-  frames++;
+  // Every 5 s: frames actually drawn per second, and where a frame's time went:
+  // "send" = pushing pixels to the panel (core 1), "draw" = drawing the strips
+  // (core 0, at the same time). A frame takes about max(send, draw) + a little.
+  static uint32_t loops = 0, fpsT = 0;
+  loops++;
   if (now - fpsT > 5000) {
-    Serial.printf("%.1f fps, battery %d%%\n", frames * 1000.0f / (now - fpsT), battery.percent);
-    frames = 0; fpsT = now;
+    const float secs = (now - fpsT) / 1000.0f;
+    const uint32_t f = frameStats.frames ? frameStats.frames : 1;
+    Serial.printf("screen %d: %.1f fps drawn (%.1f loops/s) | frame %.1f ms: send %.1f, draw %.1f%s | "
+                  "%u MHz | battery %d%%\n",
+                  (int)screen, frameStats.frames / secs, loops / secs, frameStats.frameUs / 1000.0f / f,
+                  frameStats.sendUs / 1000.0f / f, frameStats.drawUs / 1000.0f / f,
+                  renderTask ? " (core 0)" : " (same core)", (unsigned)cpuMhz, battery.percent);
+    frameStats = FrameStats();
+    loops = 0; fpsT = now;
   }
 }

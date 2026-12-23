@@ -181,7 +181,7 @@ bool turn(float dt, float gx, float gy) {
     }
   }
   float diff = fabsf(angle - drawnAngle);
-  if (diff > 0.002f) { drawnAngle = angle; return true; }
+  if (diff > 0.0005f) { drawnAngle = angle; return true; }   // ~0.1 px at the rim
   return false;
 }
 

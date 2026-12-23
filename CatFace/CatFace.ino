@@ -29,6 +29,7 @@
 #include "audio.h"
 #include "board.h"
 #include "web.h"
+#include "ble.h"      // Bluetooth link to the phone app (protocol/BLE.md)
 #include "orbitqr.h"
 
 // ---- Board pins (Waveshare 1.75 pin_config.h)
@@ -198,6 +199,7 @@ void wakeUp(uint32_t now) {
     imu.lowPower(false);
     audio::enabled = true;
     screen = Screen::Face;
+    ble::start();
   }
   gfx->setBrightness(brightness());
 }
@@ -220,9 +222,9 @@ void webStatusJson(String& out) {
   char buf[220];
   snprintf(buf, sizeof buf,
            "{\"percent\":%d,\"charging\":%d,\"usb\":%d,\"mv\":%d,\"brightness\":%d,"
-           "\"sleep\":%d,\"hearing\":%d,\"time\":\"%s\",\"mood\":%d}",
+           "\"sleep\":%d,\"hearing\":%d,\"time\":\"%s\",\"mood\":%d,\"fullin\":%d}",
            battery.percent, battery.charging, battery.usb, battery.millivolts, settings.brightness,
-           settings.sleep, settings.hearing, tm, (int)mood);
+           settings.sleep, settings.hearing, tm, (int)mood, battery.fullInMin);
   out = buf;
 }
 bool webSet(const String& key, int v) {
@@ -411,6 +413,9 @@ void setup() {
 
   audio::begin();
 
+  ble::begin(WEB_PIN);   // same PIN as the website
+  ble::start();
+
   lastUs = micros();
   lastActiveMs = millis();
   nextBlinkMs = millis() + 2000;
@@ -450,6 +455,7 @@ void loop() {
   uint32_t now = millis();
 
   web::loop();
+  ble::loop();
   readMotion(now, dt);
   readTouch(now);
   if (audio::takeLoud() && power == AWAKE && settings.hearing) {
@@ -476,6 +482,7 @@ void loop() {
     audio::enabled = false;
     audio::purr = false;
     if (web::phones() == 0) web::stop();
+    ble::stop();   // the app reconnects by itself when Orbit wakes up
   }
   if (power == OFF) {
     // On battery, sleep the chip between checks. On USB, stay awake so the USB

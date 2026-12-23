@@ -5,6 +5,15 @@
 #   orbit-android-apk   the app, with that firmware inside
 # The iPhone build costs 10x the free Actions minutes, so it only runs when
 # started by hand (Actions > Orbit app > Run workflow > ios: true).
+#
+# Releases (prod and dev only): the version in CatFace/version.h decides.
+# When a push to dev carries a version that has no GitHub release yet, this
+# builds everything, the iPhone app included, and publishes release v<version>
+# as a pre-release (not tested on Orbit yet). When that version reaches prod,
+# the same release becomes a normal, "latest" release. A version pushed straight
+# to prod is published as a normal release. So: raise ORBIT_FW_VERSION and
+# ORBIT_FW_BUILD for every version you hand out.
+
 name: Orbit app
 
 on:
@@ -21,6 +30,32 @@ env:
   FLUTTER_VERSION: "3.50.4"
 
 jobs:
+  version:
+    # Is a new GitHub release needed for this push? (prod and dev only)
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/prod' || github.ref == 'refs/heads/dev')
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      publish: ${{ steps.v.outputs.publish }}
+      promote: ${{ steps.v.outputs.promote }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(sed -n 's/^#define ORBIT_FW_VERSION "\(.*\)"/\1/p' CatFace/version.h)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if pre=$(gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isPrerelease -q .isPrerelease 2>/dev/null); then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            if [ "$pre" = "true" ] && [ "$GITHUB_REF_NAME" = "prod" ]; then
+              echo "promote=true" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version $tag on $GITHUB_REF_NAME"; cat "$GITHUB_OUTPUT"
+
   firmware:
     runs-on: ubuntu-latest
     env:
@@ -87,8 +122,10 @@ jobs:
           retention-days: 30
 
   ios:
-    needs: firmware
-    if: github.event_name == 'workflow_dispatch' && inputs.ios
+    needs: [firmware, version]
+    if: >-
+      always() && needs.firmware.result == 'success' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.ios) || needs.version.outputs.publish == 'true')
     runs-on: macos-latest
     defaults:
       run:
@@ -117,3 +154,52 @@ jobs:
           name: orbit-ios-unsigned-ipa
           path: app/build/orbit-unsigned.ipa
           retention-days: 30
+
+  release:
+    needs: [version, firmware, android, ios]
+    if: always() && needs.version.outputs.publish == 'true' && needs.android.result == 'success' && needs.ios.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dl
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          mkdir files
+          cp dl/orbit-firmware/CatFace.ino.bin            "files/orbit-firmware-$TAG-wireless.bin"
+          cp dl/orbit-firmware/CatFace.ino.merged.bin     "files/orbit-firmware-$TAG-usb.bin"
+          cp dl/orbit-android-apk/orbit.apk               "files/orbit-app-$TAG-android.apk"
+          cp dl/orbit-ios-unsigned-ipa/orbit-unsigned.ipa "files/orbit-app-$TAG-iphone-unsigned.ipa"
+          if [ "$GITHUB_REF_NAME" = "prod" ]; then
+            flags="--latest"; state="Tested on Orbit (prod)."
+          else
+            flags="--prerelease"; state="Pre-release from dev: not tested on Orbit yet."
+          fi
+          cat > notes.md <<NOTES
+          $state Built from commit $GITHUB_SHA.
+
+          Files:
+          - orbit-app-$TAG-android.apk: the phone app for Android. It carries this firmware and offers it as a wireless update.
+          - orbit-app-$TAG-iphone-unsigned.ipa: the phone app for iPhone. Install it with Sideloadly and a free Apple ID.
+          - orbit-firmware-$TAG-wireless.bin: the firmware alone (wireless update or Arduino upload).
+          - orbit-firmware-$TAG-usb.bin: the full flash image for a USB flash with esptool at address 0x0.
+          NOTES
+          gh release create "$TAG" files/* -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Orbit $TAG" --notes-file notes.md $flags
+
+  promote:
+    # The version was a dev pre-release and is now in prod: mark it tested.
+    needs: version
+    if: needs.version.outputs.promote == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --prerelease=false --latest

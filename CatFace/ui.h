@@ -1,5 +1,5 @@
-// ui.h - Orbit's other screens: the swipe-down menu, Settings,
-// Battery and the watch, plus text drawing. Same style as the cat: red, black
+// ui.h - Orbit's other screens: the swipe-down status page (battery and
+// settings) and the watch, plus text drawing. Same style as the cat: red, black
 // and white, tilted "cut-out" letters and cards.
 //
 // Pure C++ like face.h, so tools/preview_cat.cpp can render every screen on a PC.
@@ -126,16 +126,6 @@ void slash(Pen<G>& p, float t, const Colors& k) {
 }
 
 // ---- Icons ------------------------------------------------------------------
-template <class G>
-void iconGear(Pen<G>& p, float x, float y, float r, uint16_t c, uint16_t hole) {
-  for (int i = 0; i < 8; i++) {
-    float a = i * PI_F / 4;
-    card(p, x + cosf(a) * r * 0.95f, y + sinf(a) * r * 0.95f, r * 0.42f, r * 0.5f, a + PI_F / 2, c);
-  }
-  p.circle(x, y, r * 0.82f, c);
-  p.circle(x, y, r * 0.34f, hole);
-}
-
 // Horizontal battery, level 0..1.
 template <class G>
 void iconBattery(Pen<G>& p, float x, float y, float w, float h, float level, uint16_t outline,
@@ -181,49 +171,16 @@ inline void sleepLabel(int i, char* out) {
   else snprintf(out, 12, "%d MIN", s / 60);
 }
 
-// Menu: two big cards side by side. Tap areas: see menuHit().
-constexpr int MENU_N = 2;
-constexpr float MENU_Y = 236, MENU_DX = 164, MENU_W = 144, MENU_H = 190;
-inline float menuX(int i) { return CX + (i - (MENU_N - 1) / 2.f) * MENU_DX; }
-inline int menuHit(float x, float y) {   // 0 settings, 1 battery, -1 none
-  if (fabsf(y - MENU_Y) > MENU_H / 2 + 14) return -1;
-  for (int i = 0; i < MENU_N; i++)
-    if (fabsf(x - menuX(i)) < MENU_W / 2 + 10) return i;
-  return -1;
-}
-
-template <class G>
-void drawMenu(Pen<G>& p, const Colors& k, const BatteryInfo& b, float appear, int pressed) {
-  ransom(p, ANTON_MID, "MENU", CX, 44, k, 3);
-  const float drop = (1 - appear) * -240;
-  const float ang[MENU_N] = {-0.07f, 0.05f};
-  const char* names[MENU_N] = {"Settings", "Battery"};
-  for (int i = 0; i < MENU_N; i++) {
-    const float x = menuX(i), y = MENU_Y + (i ? 8 : -8) + drop * (1 + i * 0.25f);
-    const bool hot = pressed == i;
-    const uint16_t face = (i == 1) != hot ? k.white : k.red;
-    const uint16_t ink = (i == 1) != hot ? k.bg : k.white;
-    card(p, x + 7, y + 9, MENU_W, MENU_H, ang[i], k.darkRed);   // shadow
-    card(p, x, y, MENU_W, MENU_H, ang[i], face);
-    if (i == 0) iconGear(p, x, y - 26, 40, ink, face);
-    if (i == 1) {
-      float lvl = b.percent < 0 ? 0 : b.percent / 100.f;
-      iconBattery(p, x - 4, y - 26, 80, 42, lvl, ink, b.percent >= 0 && b.percent <= 15 ? k.red : ink,
-                  face);
-    }
-    drawText(p, LABEL, names[i], x, y + 38, ink);
-  }
-  drawText(p, LABEL, "swipe up to go back", CX, 398, k.whisker);
-}
-
-// Settings rows. Hit areas: see settingsHit().
-constexpr float SET_ROW_Y[3] = {124, 228, 332};   // label tops
+// Status page (swipe down from the cat): battery on top, the three settings
+// below. Hit areas: see settingsHit().
+constexpr float SET_ROW_Y[3] = {150, 246, 342};   // label tops
+constexpr float SET_CTRL_DY = 54;                 // label top -> centre of its control
 constexpr float SET_BTN_DX = 122, SET_BTN_R = 30;
 // Returns 0 = brightness -, 1 = brightness +, 2 = sleep -, 3 = sleep +, 4 = hearing toggle.
 inline int settingsHit(float x, float y) {
   for (int r = 0; r < 3; r++) {
-    float cy = SET_ROW_Y[r] + 58;
-    if (fabsf(y - cy) > 44) continue;
+    float cy = SET_ROW_Y[r] + SET_CTRL_DY;
+    if (fabsf(y - cy) > 40) continue;
     if (r == 2) return fabsf(x - CX) < 110 ? 4 : -1;
     if (fabsf(x - (CX - SET_BTN_DX)) < 54) return r * 2;
     if (fabsf(x - (CX + SET_BTN_DX)) < 54) return r * 2 + 1;
@@ -239,58 +196,9 @@ void roundButton(Pen<G>& p, float x, float y, bool plus, bool hot, const Colors&
   if (plus) p.line(x, y - 13, x, y + 13, 7, ink);
 }
 
-template <class G>
-void drawSettings(Pen<G>& p, const Colors& k, const Settings& s, int pressed) {
-  ransom(p, ANTON_MID, "SETTINGS", CX, 40, k, 5, 5);
-  const char* labels[3] = {"Brightness", "Sleep after", "Hearing"};
-  for (int r = 0; r < 3; r++) drawText(p, LABEL, labels[r], CX, SET_ROW_Y[r], k.whisker);
-
-  // Brightness: five bars
-  float cy = SET_ROW_Y[0] + 58;
-  roundButton(p, CX - SET_BTN_DX, cy, false, pressed == 0, k);
-  roundButton(p, CX + SET_BTN_DX, cy, true, pressed == 1, k);
-  for (int i = 0; i < 5; i++) {
-    float h = 14 + i * 7, x = CX - 52 + i * 26;
-    uint16_t c = i <= s.brightness ? k.white : k.darkRed;
-    p.quad(x - 8, cy + 20 - h, x + 8, cy + 20 - h, x + 8, cy + 20, x - 8, cy + 20, c);
-  }
-  // Sleep timer
-  cy = SET_ROW_Y[1] + 58;
-  roundButton(p, CX - SET_BTN_DX, cy, false, pressed == 2, k);
-  roundButton(p, CX + SET_BTN_DX, cy, true, pressed == 3, k);
-  char buf[12];
-  sleepLabel(s.sleep, buf);
-  drawText(p, ANTON_MID, buf, CX, cy - 30, k.white);
-  // Hearing toggle
-  cy = SET_ROW_Y[2] + 58;
-  const float w = 128, h = 54, kx = s.hearing ? CX + w / 2 - h / 2 : CX - w / 2 + h / 2;
-  uint16_t pill = s.hearing ? k.red : k.darkRed;
-  p.line(CX - w / 2 + h / 2, cy, CX + w / 2 - h / 2, cy, h, pressed == 4 ? k.white : pill);
-  p.circle(kx, cy, h / 2 - 6, k.white);
-  drawText(p, LABEL, s.hearing ? "ON" : "OFF", s.hearing ? CX - 22 : CX + 22, cy - 15,
-           s.hearing ? k.white : k.whisker);
-}
-
-template <class G>
-void drawBattery(Pen<G>& p, const Colors& k, const BatteryInfo& b, float time) {
-  ransom(p, ANTON_MID, "BATTERY", CX, 36, k, 4, 5);
+// One short line about the battery, e.g. "Full in 35 min".
+inline const char* batteryLine(const BatteryInfo& b, char* line, int n) {
   const bool low = b.percent >= 0 && b.percent <= 15 && !b.usb;
-  char buf[16];
-  if (b.percent < 0) strcpy(buf, "--");
-  else snprintf(buf, sizeof buf, "%d", b.percent);
-  const float tw = (float)textWidth(ANTON_BIG, buf), pw = (float)textWidth(ANTON_MID, "%");
-  const float x = CX - (tw + pw + 6) / 2;
-  const uint16_t col = low ? k.red : k.white;
-  drawText(p, ANTON_BIG, buf, x + 5, 103 + 5, k.darkRed, -1);   // shadow
-  drawText(p, ANTON_BIG, buf, x, 103, col, -1);
-  drawText(p, ANTON_MID, "%", x + tw + 6, 103 + 66, col, -1);
-
-  float lvl = b.percent < 0 ? 0 : b.percent / 100.f;
-  uint16_t fill = low ? (sinf(time * 6) > 0 ? k.red : k.darkRed) : k.white;
-  iconBattery(p, CX, 318, 170, 72, lvl, k.white, fill, k.bg);
-  if (b.charging) iconBolt(p, CX, 318, 26, k.red);
-
-  char line[32];
   const char* st = b.percent < 0 ? "No battery found"
                    : b.charging  ? "Charging"
                    : b.usb       ? "Plugged in, full"
@@ -298,10 +206,58 @@ void drawBattery(Pen<G>& p, const Colors& k, const BatteryInfo& b, float time) {
                                  : "On battery";
   if (b.charging && b.percent >= 0) {
     if (b.fullInMin < 0) st = "Charging, timing it...";
-    else if (b.fullInMin < 60) { snprintf(line, sizeof line, "Full in %d min", max(1, b.fullInMin)); st = line; }
-    else { snprintf(line, sizeof line, "Full in %d h %d min", b.fullInMin / 60, b.fullInMin % 60); st = line; }
+    else if (b.fullInMin < 60) { snprintf(line, n, "Full in %d min", b.fullInMin < 1 ? 1 : b.fullInMin); st = line; }
+    else { snprintf(line, n, "Full in %d h %d min", b.fullInMin / 60, b.fullInMin % 60); st = line; }
   }
-  drawText(p, LABEL, st, CX, 372, low ? k.red : k.white);
+  return st;
+}
+
+template <class G>
+void drawStatus(Pen<G>& p, const Colors& k, const Settings& s, const BatteryInfo& b, float time,
+                int pressed) {
+  // Battery: icon + percent on a slanted black/red band, one line below.
+  const bool low = b.percent >= 0 && b.percent <= 15 && !b.usb;
+  card(p, CX + 6, 88, 264, 62, -0.06f, k.darkRed);
+  card(p, CX, 82, 264, 62, -0.06f, low ? k.red : k.white);
+  const uint16_t ink = low ? k.white : k.bg, bandBg = low ? k.red : k.white;
+  float lvl = b.percent < 0 ? 0 : b.percent / 100.f;
+  uint16_t fill = low ? (sinf(time * 6) > 0 ? k.white : k.darkRed) : ink;
+  iconBattery(p, CX - 62, 84, 78, 36, lvl, ink, fill, bandBg);
+  if (b.charging) iconBolt(p, CX - 62, 84, 14, k.red);
+  char pct[8];
+  if (b.percent < 0) strcpy(pct, "--");
+  else snprintf(pct, sizeof pct, "%d%%", b.percent);
+  drawText(p, ANTON_MID, pct, CX - 12, 84 - 35, ink, -1);
+  char line[32];
+  drawText(p, LABEL, batteryLine(b, line, sizeof line), CX, 116, low ? k.red : k.whisker);
+
+  const char* labels[3] = {"Brightness", "Sleep after", "Hearing"};
+  for (int r = 0; r < 3; r++) drawText(p, LABEL, labels[r], CX, SET_ROW_Y[r], k.white);
+
+  // Brightness: five bars
+  float cy = SET_ROW_Y[0] + SET_CTRL_DY;
+  roundButton(p, CX - SET_BTN_DX, cy, false, pressed == 0, k);
+  roundButton(p, CX + SET_BTN_DX, cy, true, pressed == 1, k);
+  for (int i = 0; i < 5; i++) {
+    float h = 12 + i * 6, x = CX - 52 + i * 26;
+    uint16_t c = i <= s.brightness ? k.white : k.darkRed;
+    p.quad(x - 8, cy + 18 - h, x + 8, cy + 18 - h, x + 8, cy + 18, x - 8, cy + 18, c);
+  }
+  // Sleep timer
+  cy = SET_ROW_Y[1] + SET_CTRL_DY;
+  roundButton(p, CX - SET_BTN_DX, cy, false, pressed == 2, k);
+  roundButton(p, CX + SET_BTN_DX, cy, true, pressed == 3, k);
+  char buf[12];
+  sleepLabel(s.sleep, buf);
+  drawText(p, ANTON_MID, buf, CX, cy - 25, k.white);
+  // Hearing toggle
+  cy = SET_ROW_Y[2] + SET_CTRL_DY;
+  const float w = 116, h = 44, kx = s.hearing ? CX + w / 2 - h / 2 : CX - w / 2 + h / 2;
+  uint16_t pill = s.hearing ? k.red : k.darkRed;
+  p.line(CX - w / 2 + h / 2, cy, CX + w / 2 - h / 2, cy, h, pressed == 4 ? k.white : pill);
+  p.circle(kx, cy, h / 2 - 6, k.white);
+  drawText(p, LABEL, s.hearing ? "ON" : "OFF", s.hearing ? CX - 20 : CX + 20, cy - 14,
+           s.hearing ? k.white : k.whisker);
 }
 
 // Watch: big cut-out time over a red slash, little cat eyes on top.

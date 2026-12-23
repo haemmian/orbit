@@ -62,12 +62,11 @@ int main() {
     });
 
   BatteryInfo b; b.percent = 76; b.charging = true; b.usb = true; b.millivolts = 3987;
-  render("menu", [&](Pen<Strip>& p) { drawMenu(p, k, b, 1, -1); });
+  b.fullInMin = 35;
   Settings s;
-  render("settings", [&](Pen<Strip>& p) { drawSettings(p, k, s, -1); });
-  render("battery", [&](Pen<Strip>& p) { drawBattery(p, k, b, 0); });
+  render("status", [&](Pen<Strip>& p) { drawStatus(p, k, s, b, 0, -1); });
   BatteryInfo lo; lo.percent = 9; lo.millivolts = 3512;
-  render("battery_low", [&](Pen<Strip>& p) { drawBattery(p, k, lo, 0.2f); });
+  render("status_low", [&](Pen<Strip>& p) { drawStatus(p, k, s, lo, 0.2f, 4); });
 
   WatchView w; w.valid = true; w.hour = 12; w.minute = 34; w.second = 20; w.weekday = 2; w.day = 22; w.month = 12;
   w.lookX = 0.3f; w.lookY = 0.5f;

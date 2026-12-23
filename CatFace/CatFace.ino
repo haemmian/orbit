@@ -11,11 +11,13 @@
 //   - Low battery: tired eyes and a pulsing battery on the forehead.
 //
 // Swipes (from the cat):
-//   down  -> menu with two blocks: Settings, Battery (tap one)
+//   down  -> battery and settings on one page (swipe up to come back)
 //   left  -> watch (swipe right to come back)
 //   right -> music, while the phone plays something (swipe left to come back)
 //   up    -> photo, once the app sent one (swipe down to come back)
-//   up    -> back, from any menu page
+// Each swipe slides the new page in from the side the finger moves away from.
+// The photo stays: once it is on screen, Orbit comes back to it after the screen
+// went dark, after a song showed over it, and after the status page.
 // Music: when the phone starts a new song (YouTube Music or any player), Orbit
 // shows its cover and name with back / play-pause / skip buttons for about a
 // minute, then the screen goes dark. Touch or pick Orbit up to see it again.
@@ -40,6 +42,7 @@
 #include "version.h"  // firmware version (raise ORBIT_FW_BUILD for each new release)
 #include "ota.h"      // wireless updates from the phone app
 #include "ble.h"      // Bluetooth link to the phone app (protocol/BLE.md), music.h, ams.h
+#include "slide.h"    // pages slide in when you swipe
 #include "driver/gpio.h"
 
 // ---- Board pins (Waveshare 1.75 pin_config.h)
@@ -125,11 +128,14 @@ cat::Settings settings;
 cat::BatteryInfo battery;
 uint32_t batteryReadMs = 0;
 
-enum class Screen { Face, Watch, Menu, Settings, Battery, PhoneCode, Updating, Music, Photo };
+enum class Screen { Face, Watch, Status, PhoneCode, Updating, Music, Photo };
 Screen screen = Screen::Face;
 uint32_t screenSinceMs = 0, lastTouchUiMs = 0;
 uint32_t musicShownMs = 0;           // music screen: when it last came up or was touched
 bool musicWhenDark = false;          // a song was playing when the screen went dark
+bool photoPinned = false;            // the photo is "home": Orbit comes back to it
+char slideDir = 0;                   // a swipe page change waiting to slide in ('L' 'R' 'U' 'D')
+Screen slideFrom = Screen::Face;     // the page it slides away from
 bool musicDirty = true;              // the music screen needs drawing
 int pressed = -1;                    // highlighted button while a finger is on it
 uint32_t pressedUntil = 0;
@@ -236,9 +242,7 @@ void renderStrip(const FrameJob& j, uint16_t* buf, int y, int rows) {
         if (mood == Mood::Tired) cat::drawLowBatteryBadge(pen, colors, t);
         break;
       case Screen::Watch: cat::drawWatch(pen, colors, w); break;
-      case Screen::Menu: cat::drawMenu(pen, colors, battery, appear, pressed); break;
-      case Screen::Settings: cat::drawSettings(pen, colors, settings, pressed); break;
-      case Screen::Battery: cat::drawBattery(pen, colors, battery, t); break;
+      case Screen::Status: cat::drawStatus(pen, colors, settings, battery, t, pressed); break;
       case Screen::Music: cat::drawMusic(pen, colors, m); break;
       case Screen::Photo: cat::drawPhoto(pen, colors, ph); break;
       case Screen::Updating:
@@ -344,6 +348,9 @@ void setCpu(uint32_t mhz) {
   cpuMhz = mhz;
 }
 
+// The page Orbit goes back to by itself: the photo while it is pinned, else the cat.
+Screen home() { return photoPinned && photo::have ? Screen::Photo : Screen::Face; }
+
 void wakeUp(uint32_t now) {
   if (power == OFF) {
     power = AWAKE;
@@ -351,21 +358,26 @@ void wakeUp(uint32_t now) {
     gfx->displayOn();          // out of the panel's sleep mode
     imu.lowPower(false);
     audio::wake();
-    screen = Screen::Face;
-    // A song was on when it went dark: show it again (the phone sends news in a moment)
-    if (musicWhenDark && music::known()) { screen = Screen::Music; musicShownMs = now; musicDirty = true; }
+    screen = home();
+    // A song was on when it went dark: show it again (the phone sends news in a
+    // moment). The pinned photo wins: it comes back as it was.
+    if (!photoPinned && musicWhenDark && music::known()) { screen = Screen::Music; musicShownMs = now; musicDirty = true; }
     screenSinceMs = now;
     ble::start();
   }
   gfx->setBrightness(brightness());
 }
 
-void goTo(Screen sc, uint32_t now) {
+// dir: the swipe that asked for it ('L' 'R' 'U' 'D'), so the page slides in;
+// 0 = page changes by itself (red slash instead).
+void goTo(Screen sc, uint32_t now, char dir = 0) {
   if (sc == screen) return;
+  if (dir && slide::ready()) { slideDir = dir; slideFrom = screen; slashStartMs = now - 60000; }
+  else { slideDir = 0; slashStartMs = now; }
   screen = sc;
   screenSinceMs = now;
-  slashStartMs = now;
   pressed = -1;
+  if (sc == Screen::Photo) photoPinned = true;
   if (sc == Screen::Music) { musicShownMs = now; musicDirty = true; }
   Serial.printf("screen %d\n", (int)sc);
 }
@@ -464,29 +476,26 @@ void onSwipe(char dir, uint32_t now) {   // 'L' 'R' 'U' 'D' = direction the fing
   Serial.printf("swipe %c\n", dir);
   switch (screen) {
     case Screen::Face:
-      if (dir == 'D') goTo(Screen::Menu, now);
-      if (dir == 'L') goTo(Screen::Watch, now);
-      if (dir == 'R' && music::known()) goTo(Screen::Music, now);
-      if (dir == 'U' && photo::have) goTo(Screen::Photo, now);
+      if (dir == 'D') goTo(Screen::Status, now, dir);
+      if (dir == 'L') goTo(Screen::Watch, now, dir);
+      if (dir == 'R' && music::known()) goTo(Screen::Music, now, dir);
+      if (dir == 'U' && photo::have) goTo(Screen::Photo, now, dir);
       break;
     case Screen::Photo:
-      if (dir == 'D') goTo(Screen::Face, now);
+      if (dir == 'D') { photoPinned = false; goTo(Screen::Face, now, dir); }
       break;
     case Screen::Music:
-      if (dir == 'L' || dir == 'U') goTo(Screen::Face, now);
-      if (dir == 'D') goTo(Screen::Menu, now);
+      if (dir == 'L' || dir == 'U') goTo(home(), now, dir);
+      if (dir == 'D') goTo(Screen::Status, now, dir);
       break;
     case Screen::Watch:
-      if (dir == 'R') goTo(Screen::Face, now);
-      if (dir == 'D') goTo(Screen::Menu, now);
+      if (dir == 'R') goTo(Screen::Face, now, dir);
+      if (dir == 'D') goTo(Screen::Status, now, dir);
       break;
-    case Screen::Menu:
-      if (dir == 'U') goTo(Screen::Face, now);
+    case Screen::Status:
+      if (dir == 'U') goTo(home(), now, dir);
       break;
-    case Screen::PhoneCode: break;   // stays until the phone is in or gone
-    default:
-      if (dir == 'U') goTo(Screen::Menu, now);
-      break;
+    default: break;   // phone code, update: stay until done
   }
 }
 
@@ -494,12 +503,7 @@ void onTap(float x, float y, uint32_t now) {
   Serial.printf("tap %.0f %.0f\n", x, y);
   int hit = -1;
   switch (screen) {
-    case Screen::Menu:
-      hit = cat::menuHit(x, y);
-      if (hit == 0) goTo(Screen::Settings, now);
-      if (hit == 1) goTo(Screen::Battery, now);
-      break;
-    case Screen::Settings:
+    case Screen::Status:
       hit = cat::settingsHit(x, y);
       if (hit == 0) settings.brightness = max(0, settings.brightness - 1);
       if (hit == 1) settings.brightness = min(4, settings.brightness + 1);
@@ -686,12 +690,13 @@ void loop() {
     const uint8_t ev = music::loop();
     if (ev & music::CHANGED) musicDirty = true;
     if ((ev & music::NEW_SONG) && power == AWAKE &&
-        (screen == Screen::Face || screen == Screen::Watch || screen == Screen::Music)) {
+        (screen == Screen::Face || screen == Screen::Watch || screen == Screen::Music ||
+         screen == Screen::Photo)) {   // over the photo too; it comes back afterwards
       goTo(Screen::Music, now);
       musicShownMs = now;
       lastActiveMs = now;   // wakes a sleepy cat, the screen stays on meanwhile
     }
-    if ((ev & music::STOPPED) && screen == Screen::Music) goTo(Screen::Face, now);
+    if ((ev & music::STOPPED) && screen == Screen::Music) goTo(home(), now);
   }
   // ---- A new photo from the app: show it (the screen-off timer starts over, as for a setting).
   if (photo::loop()) {
@@ -701,6 +706,7 @@ void loop() {
       lastActiveMs = now;
     }
   }
+  if (!photo::have) photoPinned = false;
   if (screen == Screen::Photo && !photo::have) goTo(Screen::Face, now);   // removed from the app
   if (photo::takeChanged()) ble::notifyAll();   // the app waits for "pho" (or "phoerr")
   readMotion(now, dt);
@@ -719,7 +725,7 @@ void loop() {
   uint32_t still = idleS(now);
   if (screen == Screen::Music && touching) musicShownMs = now;
   const bool musicDone = screen == Screen::Music && now - musicShownMs >= musicShowS() * 1000;
-  if (musicDone && !offAfterS()) goTo(Screen::Face, now);   // "never" sleep: back to the cat
+  if (musicDone && !offAfterS()) goTo(home(), now);   // "never" sleep: back to the cat (or photo)
   if (power == AWAKE && offAfterS() && (still >= offAfterS() || musicDone) && !ota::busy()) {   // never during an update
     power = OFF;
     musicWhenDark = music::playing();
@@ -756,14 +762,14 @@ void loop() {
     return;
   }
 
-  // Menu pages fall back to the cat when nobody touches them.
-  if (screen != Screen::Face && screen != Screen::Watch && screen != Screen::PhoneCode &&
-      screen != Screen::Music && screen != Screen::Photo && now - lastTouchUiMs > MENU_TIMEOUT_S * 1000 && now - screenSinceMs > MENU_TIMEOUT_S * 1000)
-    goTo(Screen::Face, now);
+  // The status page falls back to the cat (or the pinned photo) when nobody touches it.
+  if (screen == Screen::Status && now - lastTouchUiMs > MENU_TIMEOUT_S * 1000 &&
+      now - screenSinceMs > MENU_TIMEOUT_S * 1000)
+    goTo(home(), now);
   if (pressed >= 0 && (int32_t)(now - pressedUntil) > 0 && !touching) { pressed = -1; musicDirty = true; }
   // Woken up on the music screen but no phone came back: back to the cat.
   if (screen == Screen::Music && !music::linked() && now - screenSinceMs > MUSIC_WAIT_PHONE_MS)
-    goTo(Screen::Face, now);
+    goTo(home(), now);
 
   // ---- A phone wants to connect: show the code to type, then a happy cat.
   // A phone waiting for the code also keeps Orbit awake meanwhile.
@@ -771,7 +777,7 @@ void loop() {
     if (screen != Screen::PhoneCode || now - screenSinceMs < 120000) lastActiveMs = now;   // not forever
     if (screen != Screen::PhoneCode) goTo(Screen::PhoneCode, now);
   } else if (screen == Screen::PhoneCode) {
-    goTo(Screen::Face, now);
+    goTo(home(), now);
   }
   if (ble::takeUnlocked()) {
     happyUntil = now + 2600;
@@ -866,9 +872,13 @@ void loop() {
   for (int i = 0; i < nHearts; i++) s.hearts[i] = hearts[i];
   s.nHearts = nHearts;
 
+  // Views are built for the page on screen, and during a slide also for the page
+  // it slides away from.
+  auto shows = [&](Screen x) { return screen == x || (slideDir && slideFrom == x); };
+
   // ---- Watch
   cat::WatchView w;
-  if (screen == Screen::Watch) {
+  if (shows(Screen::Watch)) {
     static board::Time t{};
     static uint32_t readAt = 0;
     if (now - readAt > 250) { readAt = now; t = board::readTime(); }
@@ -880,7 +890,7 @@ void loop() {
   // ---- Music screen
   cat::MusicView mv;
   bool draw = true;
-  if (screen == Screen::Music) {
+  if (shows(Screen::Music)) {
     mv.title = music::now.title;
     mv.artist = music::now.artist;
     mv.playing = music::playing();
@@ -897,7 +907,7 @@ void loop() {
 
   // ---- Photo screen: turning, upright or still. Draw only when it moved.
   cat::PhotoView pv;
-  if (screen == Screen::Photo) {
+  if (shows(Screen::Photo)) {
     pv.img = photo::img;
     const bool moved = photo::turn(dt, faceGx, faceGy);
     pv.angle = photo::angle;
@@ -908,7 +918,18 @@ void loop() {
 
   // Full speed only while a photo turns on a lit screen; everything else at CPU_MHZ.
   setCpu(screen == Screen::Photo && pv.img && photo::spin != cat::SPIN_STILL ? PHOTO_CPU_MHZ : CPU_MHZ);
-  if (draw) drawFrame(s, w, mv, slashT, pv);
+  if (slideDir) {
+    // Swipe: draw the old and the new page into two full frames, then slide.
+    const Screen to = screen;
+    screen = slideFrom;
+    drawFrame(s, w, mv, -1, pv, slide::from);
+    screen = to;
+    drawFrame(s, w, mv, -1, pv, slide::to);
+    slide::run(slideDir, FACE_ROTATION, stripBufs[0], STRIP, colors.red,
+               [](int y, uint16_t* buf, int rows) { gfx->draw16bitRGBBitmap(0, y, buf, cat::N, rows); });
+    slideDir = 0;
+    lastUs = micros();   // the slide's time doesn't count as one long frame
+  } else if (draw) drawFrame(s, w, mv, slashT, pv);
 
   // Frame cap: about 30 fps awake, 10 fps while the cat sleeps. The rest of the
   // time the CPU idles instead of drawing frames nobody can tell apart.

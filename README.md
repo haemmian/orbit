@@ -4,7 +4,7 @@ Arduino sketches for Orbit, a Waveshare ESP32-S3-Touch-AMOLED-1.75 (466x466 roun
 
 | Sketch | What it does |
 | --- | --- |
-| `CatFace/` | Current firmware. The screen is a cat's face: eyes follow gravity, it blinks, gets dizzy when shaken, shows hearts when you stroke the screen (and purrs, once a speaker is fitted: `HAS_SPEAKER` in `CatFace/audio.h`), falls asleep when left alone, reacts to loud sounds and looks tired when the battery is low. Swipe down for the menu (Settings, Website, Battery), swipe left for the watch. The Website page shows a QR code: Orbit opens its own Wi-Fi, and the phone page (PIN protected) shows the battery, changes the settings and sets the clock. `tools/preview_cat.cpp` renders every screen on a PC. |
+| `CatFace/` | Current firmware. The screen is a cat's face: eyes follow gravity, it blinks, gets dizzy when shaken, shows hearts when you stroke the screen (and purrs, once a speaker is fitted: `HAS_SPEAKER` in `CatFace/audio.h`), falls asleep when left alone, reacts to loud sounds and looks tired when the battery is low. Swipe down for the menu (Settings, Battery), swipe left for the watch. The phone app (Bluetooth, PIN shown on Orbit) shows the battery, changes the settings and sets the clock. `tools/preview_cat.cpp` renders every screen on a PC. |
 | `WaterPuck/` | A round screen half full of water that stays level as you turn it. |
 | `HelloOrbit/` | Bring-up test: colour bars, text, and an I2C bus scan over Serial. |
 

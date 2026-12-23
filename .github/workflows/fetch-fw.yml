@@ -1,0 +1,35 @@
+# Copies the exact firmware files of one CI run into this branch (ota-debug),
+# so the PC can flash them with git pull instead of a manual download.
+name: Fetch CI firmware into ota-debug
+on:
+  push:
+    branches: [ota-debug]
+    paths: [".github/workflows/fetch-fw.yml"]
+permissions:
+  contents: write
+  actions: read
+env:
+  RUN_ID: "51421340021"   # ota-fix @ 48f90cb, firmware 1.5 (build 6)
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: orbit-firmware
+          run-id: ${{ env.RUN_ID }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: fw-1.5-ci
+      - run: |
+          cd fw-1.5-ci
+          sha256sum * > SHA256SUMS.txt
+          md5sum * > MD5SUMS.txt
+          cat SHA256SUMS.txt MD5SUMS.txt
+          grep -a -o 'ORBITFW|CatFace|[0-9]*|[^|]*|' CatFace.ino.bin
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f fw-1.5-ci
+          git commit -m "ota-debug: CI firmware 1.5 (build 6) from run $RUN_ID, exact files + checksums"
+          git push origin HEAD:ota-debug

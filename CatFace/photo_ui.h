@@ -33,6 +33,24 @@ inline void screenToFacePx(int rot, float px, float py, float& x, float& y) {
   }
 }
 
+// One row of the photo: n pixels from (u, w) in steps of (du, dw), 16.16 fixed
+// point. The hottest loop on Orbit while a photo turns, so it gets -O3 and no
+// bounds checks (drawPhoto keeps every sample inside the picture).
+#pragma GCC push_options
+#pragma GCC optimize("O3")
+inline void photoSpan(uint16_t* __restrict row, const uint16_t* __restrict img, int n, int32_t u,
+                      int32_t w, int32_t du, int32_t dw) {
+  for (int i = 0; i < n; i++) {
+    row[i] = img[(w >> 16) * PHOTO_N + (u >> 16)];
+    u += du;
+    w += dw;
+  }
+}
+#pragma GCC pop_options
+
+// True when drawPhoto paints every visible pixel itself (no background needed).
+inline bool photoFillsScreen(const PhotoView& v) { return v.img != nullptr; }
+
 template <class G>
 void drawPhoto(Pen<G>& p, const Colors& k, const PhotoView& v) {
   const float c = (N - 1) / 2.0f;
@@ -45,7 +63,9 @@ void drawPhoto(Pen<G>& p, const Colors& k, const PhotoView& v) {
   // `angle` around the centre, and scale 466 -> 464. All of it is affine, so
   // each row only needs a start point and a step (16.16 fixed point).
   const float cs = cosf(v.angle), sn = sinf(v.angle);
-  const float sc = (float)PHOTO_N / N, pc = (PHOTO_N - 1) / 2.0f;
+  // Scale 466 -> 464, a hair smaller, so even the outermost pixel of the round
+  // screen samples inside the picture (photoSpan does no bounds checks).
+  const float sc = (PHOTO_N / 2.0f - 0.6f) / (PHOTO_R + 0.6f), pc = (PHOTO_N - 1) / 2.0f;
   auto src = [&](float px, float py, float& u, float& w) {
     float x, y;
     screenToFacePx(p.rot, px, py, x, y);
@@ -66,12 +86,7 @@ void drawPhoto(Pen<G>& p, const Colors& k, const PhotoView& v) {
     int32_t u = (int32_t)(u0 * 65536.f), w = (int32_t)(w0 * 65536.f);
     const int32_t du = (int32_t)((u1 - u0) * 65536.f), dw = (int32_t)((w1 - w0) * 65536.f);
     uint16_t* row = p.row(py);
-    for (int px = xa; px <= xb; px++, u += du, w += dw) {
-      int iu = u >> 16, iw = w >> 16;
-      if ((unsigned)iu >= (unsigned)PHOTO_N) iu = iu < 0 ? 0 : PHOTO_N - 1;
-      if ((unsigned)iw >= (unsigned)PHOTO_N) iw = iw < 0 ? 0 : PHOTO_N - 1;
-      row[px] = img[iw * PHOTO_N + iu];
-    }
+    photoSpan(row + xa, img, xb - xa + 1, u, w, du, dw);
     // Red rim: only the few pixels near both ends of the row
     const float inHalf = dy * dy < Rin * Rin ? sqrtf(Rin * Rin - dy * dy) : 0.f;
     const int ia = (int)(c - inHalf) - 1, ib = (int)(c + inHalf) + 1;

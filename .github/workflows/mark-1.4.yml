@@ -1,0 +1,19 @@
+# One-off: mark release v1.4 as broken (its CI build crashes at start-up; use 1.5).
+name: Mark v1.4 as do-not-use
+on:
+  push:
+    branches: [ota-debug]
+    paths: [".github/workflows/mark-1.4.yml"]
+permissions:
+  contents: write
+jobs:
+  mark:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release edit v1.4 -R "$GITHUB_REPOSITORY" --prerelease \
+            --title "v1.4 - DO NOT USE (crashes at start, use v1.5)" \
+            --notes "Do not install this version. Its firmware was built by CI with older libraries (NimBLE-Arduino 2.3.6, GFX 1.6.9) and crashes while starting, so a wireless update to it rolls back to the previous version. Fixed in v1.5."
+          gh release view v1.4 -R "$GITHUB_REPOSITORY" --json name,isPrerelease

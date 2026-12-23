@@ -80,6 +80,14 @@ jobs:
           echo "// code: main_sketch.cpp" > build/CatFace/CatFace.ino
           arduino-cli compile -b "$FQBN" --output-dir out build/CatFace
           grep -a -o 'ORBITFW|CatFace|[0-9]*|[^|]*|' out/CatFace.ino.bin
+      - name: Read a crash record (debug/coredump.bin, read from Orbit with esptool)
+        if: hashFiles('debug/coredump.bin') != ''
+        run: |
+          md5sum out/CatFace.ino.bin
+          pip install -q esp-coredump
+          GDB=$(find ~/.arduino15 -name 'xtensa-esp32s3-elf-gdb' -o -name 'xtensa-esp-elf-gdb' | grep bin/ | head -1)
+          echo "gdb: $GDB"
+          esp-coredump --chip esp32s3 info_corefile --gdb "$GDB" -t raw -c debug/coredump.bin out/CatFace.ino.elf || true
       - uses: actions/upload-artifact@v4
         with:
           name: orbit-firmware

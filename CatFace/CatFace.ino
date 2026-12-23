@@ -418,6 +418,30 @@ void setup() {
 
 static bool qrModule(const uint8_t* q, int x, int y) { return orbitqr_getModule(q, x, y); }
 
+// Time to 100 %: how fast the % climbed over the last few points while charging.
+// The first estimate shows after the % has gone up twice (a few minutes). The last
+// ~15 % charge slower, so it adds a little for those.
+void estimateFull(uint32_t now) {
+  static uint32_t stepMs[6];
+  static int stepPct[6], nSteps = 0, lastPct = -1;
+  if (!battery.charging || battery.percent < 0) { nSteps = 0; lastPct = -1; battery.fullInMin = -1; return; }
+  if (lastPct >= 0 && battery.percent > lastPct) {
+    if (nSteps == 6) {
+      for (int i = 0; i < 5; i++) { stepMs[i] = stepMs[i + 1]; stepPct[i] = stepPct[i + 1]; }
+      nSteps = 5;
+    }
+    stepMs[nSteps] = now; stepPct[nSteps] = battery.percent; nSteps++;
+  }
+  if (lastPct < 0 || battery.percent > lastPct) lastPct = battery.percent;
+  battery.fullInMin = -1;
+  if (nSteps < 2) return;
+  float msPerPct = (stepMs[nSteps - 1] - stepMs[0]) / (float)(stepPct[nSteps - 1] - stepPct[0]);
+  int left = 100 - battery.percent;
+  float slowPart = fminf(left, 15);   // above 85 %: about half the speed
+  float ms = (left + slowPart) * msPerPct;
+  battery.fullInMin = (int)(ms / 60000.f + 0.5f);
+}
+
 void loop() {
   uint32_t nowUs = micros();
   float dt = (nowUs - lastUs) * 1e-6f;
@@ -434,6 +458,7 @@ void loop() {
   if (now - batteryReadMs > 2000) {
     batteryReadMs = now;
     battery = board::readBattery();
+    estimateFull(now);
   }
 
   // ---- Wi-Fi: off a minute after leaving the Website page, unless a phone is on it.

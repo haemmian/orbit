@@ -179,6 +179,7 @@ struct BatteryInfo {
   int percent = -1;        // -1 = unknown / no battery
   bool charging = false, usb = false;
   int millivolts = 0;
+  int fullInMin = -1;      // while charging: minutes until 100 %, -1 = not known yet
 };
 
 struct Settings {
@@ -341,11 +342,17 @@ void drawBattery(Pen<G>& p, const Colors& k, const BatteryInfo& b, float time) {
   iconBattery(p, CX, 318, 170, 72, lvl, k.white, fill, k.bg);
   if (b.charging) iconBolt(p, CX, 318, 26, k.red);
 
+  char line[32];
   const char* st = b.percent < 0 ? "No battery found"
                    : b.charging  ? "Charging"
                    : b.usb       ? "Plugged in, full"
                    : low         ? "Low battery, charge me!"
                                  : "On battery";
+  if (b.charging && b.percent >= 0) {
+    if (b.fullInMin < 0) st = "Charging, timing it...";
+    else if (b.fullInMin < 60) { snprintf(line, sizeof line, "Full in %d min", max(1, b.fullInMin)); st = line; }
+    else { snprintf(line, sizeof line, "Full in %d h %d min", b.fullInMin / 60, b.fullInMin % 60); st = line; }
+  }
   drawText(p, LABEL, st, CX, 372, low ? k.red : k.white);
   if (b.millivolts > 0) {
     snprintf(buf, sizeof buf, "%d.%02d V", b.millivolts / 1000, (b.millivolts % 1000) / 10);

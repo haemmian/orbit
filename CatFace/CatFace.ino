@@ -254,6 +254,12 @@ bool webSet(const String& key, int v) {
   if (key == "brightness") settings.brightness = constrain(v, 0, 4);
   else if (key == "sleep") settings.sleep = constrain(v, 0, 5);
   else if (key == "hearing") settings.hearing = v != 0;
+  else if (key == "wake") {   // the app's WAKE UP button: the cat wakes up happy
+    lastActiveMs = millis();
+    happyUntil = millis() + 2600;
+    audio::chirp();
+    return true;
+  }
   else return false;
   saveSettings();
   if (power == AWAKE && mood != Mood::Asleep) gfx->setBrightness(brightness());

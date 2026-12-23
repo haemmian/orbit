@@ -203,7 +203,13 @@ class Dashboard extends StatelessWidget {
       SlantCard(
         title: 'YOUR CAT',
         light: true,
-        child: Text(s.moodSentence, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(s.moodSentence, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17)),
+          if (s.canWake) ...[
+            const SizedBox(height: 12),
+            BigButton('WAKE UP', redButton: true, onPressed: link.wakeCat),
+          ],
+        ]),
       ),
       if (s.lowBattery)
         const SlantCard(

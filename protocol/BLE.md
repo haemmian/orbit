@@ -75,6 +75,7 @@ One `key=value` per write:
 | `sleep=0..5` | screen-off timer |
 | `hearing=0/1` | react to sounds |
 | `time=<unix seconds>,<UTC offset in minutes>` | set Orbit's clock, e.g. `time=1798034700,60` |
+| `wake=1` | wake the cat up if it is sleepy or asleep (screen still on); it wakes up happy |
 | `bye` | the phone is done; Orbit may disconnect |
 
 Everything but `pin` is ignored until the PIN was accepted on this
@@ -90,3 +91,7 @@ Orbit's clock by itself.
 
 `v` is the protocol version. Add new keys freely; the app ignores keys it does
 not know. Bump `v` only for a change that would break an older app.
+
+Orbit can't be reached while its screen is fully off (Bluetooth is off then
+to save the battery), so `wake` only works while the screen is still on. The
+app tells the user to touch Orbit when it has lost the connection.

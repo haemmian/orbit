@@ -40,4 +40,11 @@ void main() {
     final t = DateTime.fromMillisecondsSinceEpoch(1798034700000);
     expect(Cmd.time(t), startsWith('time=1798034700,'));
   });
+
+  test('wake button only when sleepy or asleep', () {
+    expect(OrbitStatus.fromJson({'auth': 1, 'mood': 2}).canWake, true);
+    expect(OrbitStatus.fromJson({'auth': 1, 'mood': 1}).canWake, true);
+    expect(OrbitStatus.fromJson({'auth': 1, 'mood': 3}).canWake, false);
+    expect(Cmd.wake, 'wake=1');
+  });
 }

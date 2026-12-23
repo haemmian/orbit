@@ -182,7 +182,7 @@ class OrbitLink extends ChangeNotifier {
     }
     final wasReady = state == LinkState.ready;
     _cleanupLink();
-    message = wasReady ? 'Orbit went to sleep. Waiting for it to wake up...' : null;
+    message = wasReady ? 'Orbit\'s screen turned off, so it can\'t hear the phone. Touch Orbit or pick it up, and the app connects again by itself.' : null;
     _set(LinkState.idle);
     _scheduleRetry();
   }
@@ -292,6 +292,7 @@ class OrbitLink extends ChangeNotifier {
   Future<void> setBrightness(int i) => _send(Cmd.brightness(i));
   Future<void> setSleep(int i) => _send(Cmd.sleep(i));
   Future<void> setHearing(bool on) => _send(Cmd.hearing(on));
+  Future<void> wakeCat() => _send(Cmd.wake);
   Future<void> setClock() => _send(Cmd.time(DateTime.now()));
 
   Future<void> _send(String text) async {

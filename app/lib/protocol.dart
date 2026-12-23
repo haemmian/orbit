@@ -65,7 +65,7 @@ class OrbitStatus {
   String get moodSentence => switch (mood) {
         0 => 'Your cat is awake and looking around.',
         1 => 'Your cat is getting sleepy.',
-        2 => 'Your cat is asleep. Touch it to wake it up.',
+        2 => 'Your cat is asleep.',
         3 => 'Your cat is happy to see you!',
         4 => 'Your cat is annoyed. Turn it the right way up!',
         5 => 'Your cat just got a fright.',
@@ -74,6 +74,9 @@ class OrbitStatus {
         8 => 'Your cat is tired. Its battery is low.',
         _ => 'Your cat is here.',
       };
+
+  /// Sleepy or asleep: the app offers a WAKE UP button.
+  bool get canWake => mood == 1 || mood == 2;
 
   /// Low and not plugged in (same rule as on Orbit).
   bool get lowBattery => percent >= 0 && percent <= 15 && !usb;
@@ -96,6 +99,7 @@ class Cmd {
   static String pin(String p) => 'pin=$p';
   static String brightness(int i) => 'brightness=$i';
   static String sleep(int i) => 'sleep=$i';
+  static const wake = 'wake=1';
   static String hearing(bool on) => 'hearing=${on ? 1 : 0}';
   static String time(DateTime now) =>
       'time=${now.millisecondsSinceEpoch ~/ 1000},${now.timeZoneOffset.inMinutes}';

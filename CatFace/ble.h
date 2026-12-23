@@ -16,6 +16,8 @@
 #pragma once
 #include <Arduino.h>
 #include <NimBLEDevice.h>
+#include "music.h"   // songs from the phone (MUSIC / ART below)
+#include "ams.h"     // songs from an iPhone itself (Apple Media Service)
 
 // Implemented in CatFace.ino (shared with the website)
 void webStatusJson(String& out);
@@ -28,11 +30,19 @@ const char* NAME = "Orbit-Cat";
 const char* SERVICE_UUID = "4f520001-3508-4858-912b-5322d6695a8f";
 const char* STATUS_UUID = "4f520002-3508-4858-912b-5322d6695a8f";
 const char* COMMAND_UUID = "4f520003-3508-4858-912b-5322d6695a8f";
+const char* MUSIC_UUID = "4f520004-3508-4858-912b-5322d6695a8f";
+const char* ART_UUID = "4f520005-3508-4858-912b-5322d6695a8f";
+// Right after waking up Orbit advertises fast for a while, so a phone that
+// waits for it (the music link on Android) is back within a second or two.
+constexpr uint32_t FAST_ADV_MS = 20000;
 constexpr uint32_t NOTIFY_EVERY_MS = 5000;
 constexpr int MAX_LINKS = 3;
 
 NimBLEServer* server = nullptr;
 NimBLECharacteristic* statusChr = nullptr;
+NimBLECharacteristic* musicChr = nullptr;
+uint32_t fastUntil = 0;
+bool fast = false;
 String pin;
 bool advertising = false;
 
@@ -82,6 +92,8 @@ class ServerCb : public NimBLEServerCallbacks {
     portENTER_CRITICAL(&mux);
     if (Link* l = findLink(info.getConnHandle())) *l = Link();
     portEXIT_CRITICAL(&mux);
+    music::linkLost(info.getConnHandle());
+    ams::linkLost(info.getConnHandle());
     if (advertising) NimBLEDevice::startAdvertising();
   }
 };
@@ -108,6 +120,32 @@ class CommandCb : public NimBLECharacteristicCallbacks {
     memcpy(cmd.text, v.data(), n);
     cmd.text[n] = 0;
     qHead = next;
+  }
+};
+
+bool authed(uint16_t h) {
+  portENTER_CRITICAL(&mux);
+  Link* l = findLink(h);
+  bool a = l && l->authed;
+  portEXIT_CRITICAL(&mux);
+  return a;
+}
+
+// MUSIC: the phone writes what it plays (text, see protocol/BLE.md)
+class MusicCb : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
+    if (!authed(info.getConnHandle())) return;
+    NimBLEAttValue v = c->getValue();
+    music::onText(info.getConnHandle(), v.data(), v.size());
+  }
+};
+
+// ART: the cover as a JPEG, in pieces
+class ArtCb : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
+    if (!authed(info.getConnHandle())) return;
+    NimBLEAttValue v = c->getValue();
+    music::onArt(v.data(), v.size());
   }
 };
 
@@ -149,13 +187,16 @@ void runCommand(const Cmd& cmd) {
   if (!l) return;
 
   if (key == "pin") {
+    // "pin=1020,q": the app's music link in the background, no happy chirp each time
+    const bool quiet = val.endsWith(",q");
+    if (quiet) val = val.substring(0, val.length() - 2);
     const char* err = nullptr;
     bool ok = false;
     if ((int32_t)(lockUntil - millis()) > 0) err = "wait";
     else if (val != pin) {
       err = "pin";
       if (++wrongTries >= 5) { wrongTries = 0; lockUntil = millis() + 30000; err = "wait"; }
-    } else { ok = true; wrongTries = 0; unlockedFlag = true; }
+    } else { ok = true; wrongTries = 0; if (!quiet) unlockedFlag = true; ams::setupOn(cmd.handle); }
     portENTER_CRITICAL(&mux);
     if ((l = findLink(cmd.handle))) { l->authed = ok; l->err = err; }
     portEXIT_CRITICAL(&mux);
@@ -175,6 +216,17 @@ void runCommand(const Cmd& cmd) {
   notifyAll();
 }
 
+void setFast(NimBLEAdvertising* adv) {   // ~25 ms: found almost at once
+  adv->setMinInterval(32);
+  adv->setMaxInterval(48);
+  fast = true;
+}
+void setSlow(NimBLEAdvertising* adv) {   // 500-625 ms: saves power
+  adv->setMinInterval(800);
+  adv->setMaxInterval(1000);
+  fast = false;
+}
+
 // Once, in setup(). Does not start advertising yet.
 void begin(const String& pinCode) {
   pin = pinCode;
@@ -189,6 +241,11 @@ void begin(const String& pinCode) {
   statusChr->setValue("{\"v\":1,\"auth\":0}");
   NimBLECharacteristic* cmd = svc->createCharacteristic(COMMAND_UUID, NIMBLE_PROPERTY::WRITE);
   cmd->setCallbacks(new CommandCb());
+  musicChr = svc->createCharacteristic(MUSIC_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY);
+  musicChr->setCallbacks(new MusicCb());
+  NimBLECharacteristic* art = svc->createCharacteristic(
+      ART_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR, 512);
+  art->setCallbacks(new ArtCb());
   server->start();
 
   // 128-bit service UUID in the advertisement, the name in the scan response
@@ -200,14 +257,16 @@ void begin(const String& pinCode) {
   scan.setName(NAME);
   adv->setAdvertisementData(data);
   adv->setScanResponseData(scan);
-  adv->setMinInterval(800);               // x 0.625 ms = 500 ms
-  adv->setMaxInterval(1000);              // 625 ms
+  setSlow(adv);
+  ams::begin();
 }
 
 // Orbit is awake: let the phone find it.
 void start() {
   if (!server || advertising) return;
   advertising = true;
+  setFast(NimBLEDevice::getAdvertising());
+  fastUntil = millis() + FAST_ADV_MS;
   NimBLEDevice::startAdvertising();
 }
 
@@ -259,6 +318,23 @@ void loop() {
     runCommand(c);
   }
   if (phones() > 0 && millis() - lastNotifyMs > NOTIFY_EVERY_MS) notifyAll();
+  if (fast && (int32_t)(millis() - fastUntil) > 0) {
+    NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
+    bool on = adv->isAdvertising();
+    if (on) NimBLEDevice::stopAdvertising();
+    setSlow(adv);
+    if (on) NimBLEDevice::startAdvertising();
+  }
+  ams::poll();
+}
+
+// A music button on Orbit: tell the phone the song came from.
+void musicButton(music::Button b) {
+  if (music::source == music::Source::Apple) { ams::press(b); return; }
+  uint16_t h = music::sourceHandle;
+  if (!musicChr || h == 0xffff) return;
+  const char* t = b == music::BACK ? "btn=prev" : b == music::SKIP ? "btn=next" : "btn=toggle";
+  musicChr->notify((const uint8_t*)t, strlen(t), h);
 }
 
 }  // namespace ble

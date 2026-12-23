@@ -28,6 +28,8 @@ All values are UTF-8 text.
 |---|---|---|
 | STATUS | `4f520002-3508-4858-912b-5322d6695a8f` | read, notify |
 | COMMAND | `4f520003-3508-4858-912b-5322d6695a8f` | write (with response) |
+| MUSIC | `4f520004-3508-4858-912b-5322d6695a8f` | write, notify |
+| ART | `4f520005-3508-4858-912b-5322d6695a8f` | write, write without response |
 
 ### STATUS (Orbit -> phone)
 
@@ -71,6 +73,7 @@ One `key=value` per write:
 | Write | Effect |
 |---|---|
 | `pin=1020` | unlock this connection (5 wrong tries: 30 s lock) |
+| `pin=1020,q` | the same, but quietly (no happy chirp): the app's music link in the background uses this |
 | `brightness=0..4` | screen brightness |
 | `sleep=0..5` | screen-off timer |
 | `hearing=0/1` | react to sounds |
@@ -86,6 +89,58 @@ PIN big on its own screen ("Type this code in the app"), with a hint if the last
 try was wrong. An app that saved the PIN sends it at once, so this screen never
 appears then. Once unlocked, the cat looks happy and chirps; the app then sets
 Orbit's clock by itself.
+
+## Music
+
+Orbit shows what the phone plays (YouTube Music or any other player): cover,
+song, artist and back / play-pause / skip buttons. A new song comes up on
+its own screen for about a minute (MUSIC_SHOW_S), then the screen goes dark.
+Touching or picking Orbit up shows the song again while the phone reconnects.
+Swipe right from the cat to open it by hand, left to go back.
+
+Bluetooth is off while the screen is dark (battery), so Orbit only hears
+about new songs while it is awake. On waking up it advertises fast for 20 s
+so a waiting phone is back within a second or two.
+
+### Android: MUSIC and ART (phone -> Orbit)
+
+The app's music link (a notification listener, it runs without the app being
+open) reads the music notification and writes, after `pin=...,q`:
+
+**MUSIC** write: UTF-8, one `key=value` per line, at most ~400 bytes.
+
+| Key | Meaning |
+|---|---|
+| `p` | -1 nothing playing, 0 paused, 1 playing |
+| `t` | song title |
+| `a` | artist |
+| `k` | cover key (any 32-bit number that changes with the cover), 0 = no cover |
+
+A write with only `p=` changes the play state and keeps the song.
+Orbit drops accents (é -> e) and leaves out letters its font doesn't have.
+
+**ART** writes: the cover as a baseline JPEG of exactly 200 x 200 pixels,
+at most 48 KB (about 10-15 KB at quality 80), in pieces. Numbers are
+little endian.
+
+| First byte | Then | |
+|---|---|---|
+| `B` | key (u32), length (u32) | begin |
+| `D` | offset (u32), bytes | a piece, in order |
+| `E` | key (u32) | end: Orbit decodes and shows it if `k` matches |
+
+**MUSIC** notify (Orbit -> phone): a button on Orbit, `btn=prev`,
+`btn=toggle` or `btn=next`.
+
+### iPhone: Apple Media Service
+
+iPhones don't let apps see what another app plays, so Orbit asks the iPhone
+itself (CatFace/ams.h). After a phone typed the PIN, Orbit looks for Apple's
+media service on that phone. On an iPhone it asks to pair once ("Pair with
+Orbit-Cat?"), then gets the title, artist and play state, and sends the
+buttons as AMS remote commands. AMS has no cover, so Orbit shows a note.
+If pairing gets stuck after reflashing Orbit, forget Orbit-Cat in the
+iPhone's Bluetooth settings and connect again.
 
 ## Versioning
 

@@ -12,7 +12,11 @@
 // Swipes (from the cat):
 //   down  -> menu with three blocks: Settings, Website, Battery (tap one)
 //   left  -> watch (swipe right to come back)
+//   right -> music, while the phone plays something (swipe left to come back)
 //   up    -> back, from any menu page
+// Music: when the phone starts a new song (YouTube Music or any player), Orbit
+// shows its cover and name with back / play-pause / skip buttons for about a
+// minute, then the screen goes dark. Touch or pick Orbit up to see it again.
 // Website: Orbit opens its own Wi-Fi; scan the QR code on the Website page with a
 // phone, enter the PIN and change the settings or see the battery there.
 //
@@ -29,7 +33,7 @@
 #include "audio.h"
 #include "board.h"
 #include "web.h"
-#include "ble.h"      // Bluetooth link to the phone app (protocol/BLE.md)
+#include "ble.h"      // Bluetooth link to the phone app (protocol/BLE.md), music.h, ams.h
 #include "orbitqr.h"
 #include "driver/gpio.h"
 
@@ -52,6 +56,13 @@ constexpr uint32_t HAPPY_AFTER_S = 45;   // picked up after being still this lon
 constexpr int LOW_BATTERY_PERCENT = 15;  // at or below this (and not plugged in): tired cat
 constexpr uint32_t MENU_TIMEOUT_S = 30;  // menu pages go back to the cat after this
 const char* WEB_PIN = "1020";            // PIN for the website
+// Music screen: dark this long after the song started or the last touch there.
+constexpr uint32_t MUSIC_SHOW_S = 60;
+// After waking up, the music screen waits this long for the phone to come
+// back; with no phone it goes back to the cat.
+constexpr uint32_t MUSIC_WAIT_PHONE_MS = 12000;
+// The music screen only changes when the song does: redraw it this often.
+constexpr uint32_t MUSIC_FRAME_MS = 1000;
 
 // Touch: if swipes or taps come out mirrored, flip these.
 constexpr bool TOUCH_MIRROR_X = false, TOUCH_MIRROR_Y = false;
@@ -99,9 +110,12 @@ String wifiPass;
 cat::BatteryInfo battery;
 uint32_t batteryReadMs = 0;
 
-enum class Screen { Face, Watch, Menu, Settings, Website, Battery, PhoneCode };
+enum class Screen { Face, Watch, Menu, Settings, Website, Battery, PhoneCode, Music };
 Screen screen = Screen::Face;
 uint32_t screenSinceMs = 0, lastTouchUiMs = 0;
+uint32_t musicShownMs = 0;           // music screen: when it last came up or was touched
+bool musicWhenDark = false;          // a song was playing when the screen went dark
+bool musicDirty = true;              // the music screen needs drawing
 int pressed = -1;                    // highlighted button while a finger is on it
 uint32_t pressedUntil = 0;
 int qrStep = 0;
@@ -185,7 +199,7 @@ void saveSettings() {
 }
 
 void drawFrame(const cat::FaceState& s, const cat::WatchView& w, const cat::QrView& q,
-               float slashT) {
+               const cat::MusicView& m, float slashT) {
   cat::Strip strip{stripBuf};
   const float t = millis() / 1000.0f;
   const float appear = fminf(1.f, (millis() - screenSinceMs) / 260.0f);
@@ -203,6 +217,7 @@ void drawFrame(const cat::FaceState& s, const cat::WatchView& w, const cat::QrVi
       case Screen::Settings: cat::drawSettings(pen, colors, settings, pressed); break;
       case Screen::Website: cat::drawWebsite(pen, colors, q); break;
       case Screen::Battery: cat::drawBattery(pen, colors, battery, t); break;
+      case Screen::Music: cat::drawMusic(pen, colors, m); break;
       case Screen::PhoneCode: {
         const char* e = ble::codeError();
         cat::drawPhoneCode(pen, colors, WEB_PIN, e && !strcmp(e, "pin"), e && !strcmp(e, "wait"));
@@ -222,6 +237,9 @@ void wakeUp(uint32_t now) {
     imu.lowPower(false);
     audio::wake();
     screen = Screen::Face;
+    // A song was on when it went dark: show it again (the phone sends news in a moment)
+    if (musicWhenDark && music::known()) { screen = Screen::Music; musicShownMs = now; musicDirty = true; }
+    screenSinceMs = now;
     ble::start();
   }
   gfx->setBrightness(brightness());
@@ -234,6 +252,7 @@ void goTo(Screen sc, uint32_t now) {
   slashStartMs = now;
   pressed = -1;
   if (sc == Screen::Website) web::start(WEB_PIN, wifiPass);
+  if (sc == Screen::Music) { musicShownMs = now; musicDirty = true; }
   Serial.printf("screen %d\n", (int)sc);
 }
 
@@ -312,6 +331,11 @@ void onSwipe(char dir, uint32_t now) {   // 'L' 'R' 'U' 'D' = direction the fing
     case Screen::Face:
       if (dir == 'D') goTo(Screen::Menu, now);
       if (dir == 'L') goTo(Screen::Watch, now);
+      if (dir == 'R' && music::known()) goTo(Screen::Music, now);
+      break;
+    case Screen::Music:
+      if (dir == 'L' || dir == 'U') goTo(Screen::Face, now);
+      if (dir == 'D') goTo(Screen::Menu, now);
       break;
     case Screen::Watch:
       if (dir == 'R') goTo(Screen::Face, now);
@@ -348,6 +372,15 @@ void onTap(float x, float y, uint32_t now) {
       break;
     case Screen::Website:
       if (fabsf(x - cat::CX) < 110 && y > 120 && y < 350) qrStep ^= 1;
+      break;
+    case Screen::Music:
+      hit = cat::musicHit(x, y);
+      if (hit >= 0) {
+        ble::musicButton((music::Button)hit);
+        music::pressedLocally((music::Button)hit);
+        musicDirty = true;
+      }
+      musicShownMs = now;
       break;
     default: break;
   }
@@ -444,6 +477,7 @@ void setup() {
 
   audio::begin();
 
+  music::begin();
   ble::begin(WEB_PIN);   // same PIN as the website
   ble::start();
 
@@ -487,6 +521,18 @@ void loop() {
 
   web::loop();
   ble::loop();
+  // ---- Music from the phone: a new song comes up on its own screen for a minute.
+  {
+    const uint8_t ev = music::loop();
+    if (ev & music::CHANGED) musicDirty = true;
+    if ((ev & music::NEW_SONG) && power == AWAKE &&
+        (screen == Screen::Face || screen == Screen::Watch || screen == Screen::Music)) {
+      goTo(Screen::Music, now);
+      musicShownMs = now;
+      lastActiveMs = now;   // wakes a sleepy cat, the screen stays on meanwhile
+    }
+    if ((ev & music::STOPPED) && screen == Screen::Music) goTo(Screen::Face, now);
+  }
   readMotion(now, dt);
   readTouch(now);
   if (audio::takeLoud() && power == AWAKE && settings.hearing) {
@@ -504,9 +550,14 @@ void loop() {
     web::stop();
 
   // ---- Power: screen off after a long rest, check 10x a second for touch or a pick-up.
+  // The music screen goes dark a minute after the song came up or the last touch.
   uint32_t still = idleS(now);
-  if (power == AWAKE && offAfterS() && still >= offAfterS()) {
+  if (screen == Screen::Music && touching) musicShownMs = now;
+  const bool musicDone = screen == Screen::Music && now - musicShownMs >= MUSIC_SHOW_S * 1000;
+  if (musicDone && !offAfterS()) goTo(Screen::Face, now);   // "never" sleep: back to the cat
+  if (power == AWAKE && offAfterS() && (still >= offAfterS() || musicDone)) {
     power = OFF;
+    musicWhenDark = music::playing();
     gfx->setBrightness(0);
     gfx->fillScreen(0x0000);
     gfx->displayOff();         // panel sleep mode: a black AMOLED still draws power, this doesn't
@@ -543,9 +594,12 @@ void loop() {
 
   // Menu pages fall back to the cat when nobody touches them.
   if (screen != Screen::Face && screen != Screen::Watch && screen != Screen::PhoneCode &&
-      now - lastTouchUiMs > MENU_TIMEOUT_S * 1000 && now - screenSinceMs > MENU_TIMEOUT_S * 1000)
+      screen != Screen::Music && now - lastTouchUiMs > MENU_TIMEOUT_S * 1000 && now - screenSinceMs > MENU_TIMEOUT_S * 1000)
     goTo(Screen::Face, now);
-  if (pressed >= 0 && (int32_t)(now - pressedUntil) > 0 && !touching) pressed = -1;
+  if (pressed >= 0 && (int32_t)(now - pressedUntil) > 0 && !touching) { pressed = -1; musicDirty = true; }
+  // Woken up on the music screen but no phone came back: back to the cat.
+  if (screen == Screen::Music && !music::linked() && now - screenSinceMs > MUSIC_WAIT_PHONE_MS)
+    goTo(Screen::Face, now);
 
   // ---- A phone wants to connect: show the code to type, then a happy cat.
   // A phone waiting for the code also keeps Orbit awake meanwhile.
@@ -676,12 +730,32 @@ void loop() {
     if (!web::on) web::start(WEB_PIN, wifiPass);
   }
 
-  drawFrame(s, w, q, slashT);
+  // ---- Music screen
+  cat::MusicView mv;
+  bool draw = true;
+  if (screen == Screen::Music) {
+    mv.title = music::now.title;
+    mv.artist = music::now.artist;
+    mv.playing = music::playing();
+    mv.art = music::cover();
+    mv.linked = music::linked();
+    mv.pressed = pressed;
+    static uint32_t drawnMs = 0;
+    static bool wasLinked = true;
+    if (mv.linked != wasLinked) { wasLinked = mv.linked; musicDirty = true; }
+    // Nothing moves here: draw only when something changed (saves battery).
+    draw = musicDirty || now - slashStartMs < 450 || now - drawnMs > MUSIC_FRAME_MS;
+    if (draw) { drawnMs = now; musicDirty = false; }
+  }
+
+  if (draw) drawFrame(s, w, q, mv, slashT);
 
   // Frame cap: about 30 fps awake, 10 fps while the cat sleeps. The rest of the
   // time the CPU idles instead of drawing frames nobody can tell apart.
   {
-    uint32_t frameMs = (mood == Mood::Asleep && screen == Screen::Face) ? ASLEEP_FRAME_MS : FRAME_MS;
+    uint32_t frameMs = (mood == Mood::Asleep && screen == Screen::Face) ? ASLEEP_FRAME_MS
+                       : (screen == Screen::Music && !draw)               ? 100
+                                                                          : FRAME_MS;
     // Keep looking at the touch chip while waiting, so a quick tap isn't missed
     // between the sleeping cat's slow frames.
     while (millis() - now + 40 < frameMs && !touching) { delay(40); readTouch(millis()); }

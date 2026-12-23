@@ -8,6 +8,7 @@ using std::max;   // ui.h uses Arduino's max()
 #include "../face.h"
 #include "../ui.h"
 #include "../orbitqr.h"
+#include "../music_ui.h"
 
 using namespace cat;
 static uint16_t screen[N * N];
@@ -82,5 +83,17 @@ int main() {
   render("phone_code", [&](Pen<Strip>& p) { drawPhoneCode(p, k, "1020", false, false); });
   render("phone_code_wrong", [&](Pen<Strip>& p) { drawPhoneCode(p, k, "1020", true, false); });
   { WatchView w; render("watch_unset", [&](Pen<Strip>& p) { drawWatch(p, k, w); }); }
-}
 
+  // Music screen: a made-up gradient "cover", and one without a cover
+  {
+    static uint16_t art[ART_N * ART_N];
+    for (int y = 0; y < ART_N; y++)
+      for (int x = 0; x < ART_N; x++)
+        art[y * ART_N + x] = rgb(40 + x / 2, 20 + y / 3, 120 + (x + y) / 4);
+    MusicView mv; mv.title = "Last Christmas (Remastered)"; mv.artist = "Wham!"; mv.playing = true; mv.art = art;
+    render("music", [&](Pen<Strip>& p) { drawMusic(p, k, mv); });
+    MusicView m2; m2.title = "A very long song title that does not fit on one line"; m2.artist = "Some Artist";
+    m2.linked = false; m2.pressed = -1;
+    render("music_nocover", [&](Pen<Strip>& p) { drawMusic(p, k, m2); });
+  }
+}

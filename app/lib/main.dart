@@ -389,7 +389,7 @@ class HowToCard extends StatelessWidget {
 
   static const _tips = [
     (Icons.touch_app, 'Wake the cat', 'Touch the screen, or pick Orbit up and hold it upright.'),
-    (Icons.favorite, 'Pet the cat', 'Slowly stroke the screen, or rest a finger on it. It purrs.'),
+    (Icons.favorite, 'Pet the cat', 'Slowly stroke the screen, or rest a finger on it. It closes its eyes and hearts float up.'),
     (Icons.swipe_down, 'Menu', 'Swipe down: Settings, Website and Battery. Tap a block to open it.'),
     (Icons.swipe_left, 'Watch', 'Swipe left from the cat. Swipe right to come back.'),
     (Icons.music_note, 'Music', 'A new song on the phone shows on Orbit for a minute. Swipe right from the cat to see it again.'),

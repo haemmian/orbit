@@ -2,7 +2,8 @@
 //   - Eyes follow gravity: tilt Orbit and the cat looks "down".
 //   - Moods: blinks; slow, sleepy blinks when left alone; dizzy spiral eyes
 //     when shaken; annoyed when held upside down; happy when picked up again.
-//   - Pet it: stroke the screen -> eyes close, it purrs, hearts float up.
+//   - Pet it: stroke the screen -> eyes close, hearts float up (and it purrs if a
+//     speaker is fitted, see HAS_SPEAKER in audio.h).
 //   - Falls asleep: zzz and dimmed screen, later the screen switches off.
 //     To wake it, touch the screen, or pick it up and hold it upright for a
 //     moment. Jiggling in a bag or loud sounds don't wake it or keep it awake.
@@ -601,7 +602,7 @@ void loop() {
     gfx->fillScreen(0x0000);
     gfx->displayOff();         // panel sleep mode: a black AMOLED still draws power, this doesn't
     imu.lowPower(true);
-    audio::sleep();            // speaker and microphone chips off
+    audio::sleep();            // microphone (and speaker) chips off
     if (web::phones() == 0) web::stop();
     ble::stop();   // the app reconnects by itself when Orbit wakes up
     setCpuFrequencyMhz(OFF_CPU_MHZ);

@@ -82,7 +82,7 @@ class OrbitStatus {
         3 => 'Your cat is happy to see you!',
         4 => 'Your cat is annoyed. Turn it the right way up!',
         5 => 'Your cat just got a fright.',
-        6 => 'Your cat is being petted and purrs.',
+        6 => 'Your cat is being petted.',
         7 => 'Your cat is dizzy. Give it a moment.',
         8 => 'Your cat is tired. Its battery is low.',
         _ => 'Your cat is here.',

@@ -18,6 +18,12 @@ constexpr int PIN_PA = 46;                 // speaker amplifier on/off
 constexpr uint8_t ES7210_ADDR = 0x40;
 
 // ---- Settings
+// Is a speaker plugged into the board's speaker connector? Orbit has none for now:
+// the speaker chip (ES8311) and its amplifier then stay powered down and no purr or
+// chirp is played. The microphones work either way (the ESP32 makes the I2S clocks
+// for both chips, the microphone chip doesn't need the speaker chip).
+// Set to true and re-upload once a speaker is fitted.
+constexpr bool HAS_SPEAKER = false;
 constexpr uint32_t RATE = 16000;
 constexpr int SPEAKER_VOLUME = 75;         // 0..100
 constexpr float PURR_GAIN = 1.0f;          // purr loudness
@@ -140,8 +146,10 @@ static void task(void*) {
   uint32_t paOffAt = 0, deafUntil = 0, printAt = 0, refractory = 0;
   for (;;) {
     if (!enabled) { digitalWrite(PIN_PA, LOW); vTaskDelay(pdMS_TO_TICKS(100)); continue; }
-    if (chirpReq) { chirpReq = false; syn.chirpT = 0; }
-    bool sound = syn.fill(out, FR, purr) || syn.chirpT >= 0 || syn.purrAmp > 0.01f;
+    if (chirpReq) { chirpReq = false; if (HAS_SPEAKER) syn.chirpT = 0; }
+    // No speaker: `out` stays silent (zeros), only the microphones are read.
+    bool sound = HAS_SPEAKER &&
+                 (syn.fill(out, FR, purr) || syn.chirpT >= 0 || syn.purrAmp > 0.01f);
     uint32_t now = millis();
     if (sound) { paOffAt = now + 400; deafUntil = now + 700; digitalWrite(PIN_PA, HIGH); }
     else if ((int32_t)(now - paOffAt) > 0) digitalWrite(PIN_PA, LOW);
@@ -171,6 +179,17 @@ static void task(void*) {
   }
 }
 
+static void es8311Write(uint8_t reg, uint8_t v) {
+  Wire.beginTransmission(0x18); Wire.write(reg); Wire.write(v); Wire.endTransmission();
+}
+// Speaker chip into its lowest-power state (Espressif esp_codec_dev es8311_suspend).
+static void es8311Off() {
+  const uint8_t sp[][2] = {{0x32, 0x00}, {0x17, 0x00}, {0x0E, 0xFF}, {0x12, 0x02}, {0x14, 0x00},
+                           {0x0D, 0xFA}, {0x15, 0x00}, {0x02, 0x10}, {0x00, 0x00}, {0x00, 0x1F},
+                           {0x01, 0x30}, {0x01, 0x00}, {0x45, 0x00}, {0x0D, 0xFC}, {0x02, 0x00}};
+  for (auto& r : sp) es8311Write(r[0], r[1]);
+}
+
 // Call after Wire.begin(). Returns false if the audio chips didn't answer;
 // the cat then just stays silent and deaf.
 bool begin() {
@@ -182,10 +201,14 @@ bool begin() {
     Serial.println("audio: I2S did not start");
     return false;
   }
-  bool spk = es8311Init(), mic = es7210Init();
-  Serial.printf("audio: speaker chip %s, microphone chip %s\n", spk ? "ok" : "MISSING",
+  bool spkOk = false;
+  if (HAS_SPEAKER) spkOk = es8311Init();
+  else es8311Off();
+  bool mic = es7210Init();
+  Serial.printf("audio: speaker %s, microphone chip %s\n",
+                !HAS_SPEAKER ? "off (HAS_SPEAKER = false)" : spkOk ? "ok" : "MISSING",
                 mic ? "ok" : "MISSING");
-  ok = spk || mic;
+  ok = spkOk || mic;
   if (ok) xTaskCreatePinnedToCore(task, "audio", 4096, nullptr, 2, nullptr, 0);
   return ok;
 }
@@ -193,9 +216,6 @@ bool begin() {
 // ---- Power: while Orbit's screen is off, both audio chips are put to sleep (no
 // microphone bias, no speaker output stage). Sequences from Espressif's
 // esp_codec_dev drivers (es7210_stop, es8311_suspend). wake() sets them up again.
-static void es8311Write(uint8_t reg, uint8_t v) {
-  Wire.beginTransmission(0x18); Wire.write(reg); Wire.write(v); Wire.endTransmission();
-}
 bool asleep = false;
 
 void sleep() {
@@ -207,15 +227,12 @@ void sleep() {
   const uint8_t mic[][2] = {{0x47, 0xFF}, {0x48, 0xFF}, {0x49, 0xFF}, {0x4A, 0xFF}, {0x4B, 0xFF},
                             {0x4C, 0xFF}, {0x40, 0xC0}, {0x01, 0x7F}, {0x06, 0x07}};
   for (auto& r : mic) es7210Write(r[0], r[1]);
-  const uint8_t sp[][2] = {{0x32, 0x00}, {0x17, 0x00}, {0x0E, 0xFF}, {0x12, 0x02}, {0x14, 0x00},
-                           {0x0D, 0xFA}, {0x15, 0x00}, {0x02, 0x10}, {0x00, 0x00}, {0x00, 0x1F},
-                           {0x01, 0x30}, {0x01, 0x00}, {0x45, 0x00}, {0x0D, 0xFC}, {0x02, 0x00}};
-  for (auto& r : sp) es8311Write(r[0], r[1]);
+  if (HAS_SPEAKER) es8311Off();   // without a speaker it is already off
 }
 
 void wake() {
   if (ok && asleep) {
-    es8311Init();
+    if (HAS_SPEAKER) es8311Init();
     es7210Init();
     asleep = false;
     wokeMs = millis();
@@ -223,7 +240,7 @@ void wake() {
   enabled = true;
 }
 
-void chirp() { chirpReq = true; }
+void chirp() { if (HAS_SPEAKER) chirpReq = true; }
 bool takeLoud() { bool l = loud; loud = false; return l; }
 
 }  // namespace audio

@@ -5,11 +5,19 @@
 #   orbit-android-apk   the app, with that firmware inside
 # The iPhone build costs 10x the free Actions minutes, so it only runs when
 # started by hand (Actions > Orbit app > Run workflow > ios: true).
+#
+# Releases: pushing a version tag (v1.2, v1.3, ...) builds everything,
+# the iPhone app included, and publishes a GitHub release with the files
+# attached. A tag on a commit that is in prod becomes a normal release;
+# a tag on a dev-only commit becomes a pre-release (not tested on Orbit yet).
 name: Orbit app
 
 on:
   push:
+    branches: ["**"]
+    # Paths are only checked for branch pushes; a version tag always builds.
     paths: ["app/**", "CatFace/**", ".github/workflows/app.yml"]
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       ios:
@@ -88,7 +96,7 @@ jobs:
 
   ios:
     needs: firmware
-    if: github.event_name == 'workflow_dispatch' && inputs.ios
+    if: (github.event_name == 'workflow_dispatch' && inputs.ios) || startsWith(github.ref, 'refs/tags/v')
     runs-on: macos-latest
     defaults:
       run:
@@ -117,3 +125,40 @@ jobs:
           name: orbit-ios-unsigned-ipa
           path: app/build/orbit-unsigned.ipa
           retention-days: 30
+
+  release:
+    needs: [firmware, android, ios]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          path: dl
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir files
+          cp dl/orbit-firmware/CatFace.ino.bin        "files/orbit-firmware-$TAG-wireless.bin"
+          cp dl/orbit-firmware/CatFace.ino.merged.bin "files/orbit-firmware-$TAG-usb.bin"
+          cp dl/orbit-android-apk/orbit.apk           "files/orbit-app-$TAG-android.apk"
+          cp dl/orbit-ios-unsigned-ipa/orbit-unsigned.ipa "files/orbit-app-$TAG-iphone-unsigned.ipa"
+          flags=""
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/prod; then flags="--prerelease"; fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" files/* --clobber
+          else
+            gh release create "$TAG" files/* $flags --verify-tag --title "Orbit $TAG" --notes-file - <<'NOTES'
+          Files:
+          - orbit-app-...-android.apk: the phone app for Android (it carries this firmware and offers it as a wireless update).
+          - orbit-app-...-iphone-unsigned.ipa: the phone app for iPhone, install with Sideloadly and a free Apple ID.
+          - orbit-firmware-...-wireless.bin: the firmware alone (wireless update or Arduino upload).
+          - orbit-firmware-...-usb.bin: the full flash image for a USB flash with esptool at address 0x0.
+          NOTES
+          fi

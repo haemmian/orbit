@@ -126,6 +126,10 @@ Mood mood = Mood::Normal, lastMood = Mood::Normal;
 enum { AWAKE, OFF } power = AWAKE;
 
 static bool before(uint32_t now, uint32_t until) { return (int32_t)(until - now) > 0; }
+// Seconds since the last touch, pick-up or setting change. lastActiveMs can be a few ms
+// AFTER the loop's `now` (the app or website sets it with millis()), so never let the
+// difference go negative: as unsigned it would read as ~50 days and switch the screen off.
+static uint32_t idleS(uint32_t now) { return (int32_t)(now - lastActiveMs) > 0 ? (now - lastActiveMs) / 1000 : 0; }
 static float frand(float a, float b) { return a + (b - a) * (esp_random() / 4294967295.0f); }
 
 // Screen vector -> face vector (undo FACE_ROTATION).
@@ -275,7 +279,7 @@ void readMotion(uint32_t now, float dt) {
   else if (!calmSinceMs) calmSinceMs = now;
   if (movedAtMs && calmSinceMs && now - calmSinceMs >= LIFT_HOLD_MS && faceGy > LIFT_UPRIGHT) {
     movedAtMs = 0;
-    if ((now - lastActiveMs) / 1000 >= HAPPY_AFTER_S) { happyUntil = now + 2600; audio::chirp(); }
+    if (idleS(now) >= HAPPY_AFTER_S) { happyUntil = now + 2600; audio::chirp(); }
     lastActiveMs = now;
     if (power == OFF) wakeUp(now);
   }
@@ -347,7 +351,7 @@ void readTouch(uint32_t now) {
     touchX = fx; touchY = fy;
     lastTouchMs = now;
     lastTouchUiMs = now;
-    if ((now - lastActiveMs) / 1000 >= HAPPY_AFTER_S && screen == Screen::Face) audio::chirp();
+    if (idleS(now) >= HAPPY_AFTER_S && screen == Screen::Face) audio::chirp();
     lastActiveMs = now;
     if (power == OFF) { wakeUp(now); touchStartMs = 0; }   // this touch only wakes it
   } else if (touching && now - lastTouchMs > 120) {
@@ -479,7 +483,7 @@ void loop() {
     web::stop();
 
   // ---- Power: screen off after a long rest, check 10x a second for touch or a pick-up.
-  uint32_t still = (now - lastActiveMs) / 1000;
+  uint32_t still = idleS(now);
   if (power == AWAKE && offAfterS() && still >= offAfterS()) {
     power = OFF;
     gfx->setBrightness(0);

@@ -1,6 +1,7 @@
 # Orbit Bluetooth protocol (v1)
 
 How the Orbit phone app (`app/`) talks to Orbit over Bluetooth Low Energy.
+The firmware side is [../CatFace/ble.h](../CatFace/ble.h).
 It replaces the Wi-Fi website: Orbit no longer has to run a Wi-Fi network and
 web server, it only advertises over BLE and answers small messages.
 
@@ -43,7 +44,7 @@ After the PIN, it is the same JSON the website's `/api/status` returned, plus
 
 ```json
 {"v":1,"auth":1,"percent":82,"charging":0,"usb":0,"mv":3984,
- "brightness":3,"sleep":2,"hearing":1,"time":"14:05, 23.12.2026","mood":0}
+ "brightness":3,"sleep":2,"hearing":1,"time":"14:05, 23.12.2026","mood":0,"fullin":-1}
 ```
 
 | Key | Meaning |
@@ -55,10 +56,11 @@ After the PIN, it is the same JSON the website's `/api/status` returned, plus
 | `sleep` | 0-5: 1, 2, 5, 10, 30 min, never |
 | `hearing` | 0 / 1, react to claps and loud sounds |
 | `time` | Orbit's clock as text, `""` if not set |
+| `fullin` | minutes until 100 % while charging, -1 if not known or not charging |
 | `mood` | cat mood number (Normal, Sleepy, Asleep, Happy, Annoyed, Startled, Pet, Dizzy, Tired) |
 
 Orbit notifies STATUS right after every COMMAND, and every 5 s while an
-authorised phone is subscribed. The longest message is about 190 bytes. If a
+authorised phone is subscribed. The longest message is about 205 bytes. If a
 phone's MTU is too small for a whole notification, the app reads STATUS
 instead (a read is never cut).
 

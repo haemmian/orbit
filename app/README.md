@@ -6,7 +6,7 @@ brightness, screen-off timer, hearing, and setting Orbit's clock from the
 phone, behind the same PIN.
 
 The Bluetooth messages are described in [../protocol/BLE.md](../protocol/BLE.md);
-the matching firmware side is [../protocol/ble.h](../protocol/ble.h).
+the matching firmware side is [../CatFace/ble.h](../CatFace/ble.h).
 
 ## Get the Android app
 

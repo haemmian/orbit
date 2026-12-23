@@ -196,6 +196,7 @@ class Dashboard extends StatelessWidget {
                 style: const TextStyle(fontFamily: display, fontSize: 64, height: 1, color: Colors.white)),
             Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
               Text(s.powerLabel, style: const TextStyle(fontWeight: FontWeight.w800)),
+              if (s.fullInLabel != null) Text(s.fullInLabel!, style: const TextStyle(fontWeight: FontWeight.w700)),
               Text('${(s.millivolts / 1000).toStringAsFixed(2)} V', style: const TextStyle(color: Colors.white70)),
             ]),
           ],

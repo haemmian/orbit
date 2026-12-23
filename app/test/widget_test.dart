@@ -18,6 +18,13 @@ void main() {
     expect(s.powerLabel, 'Plugged in');
     expect(s.hearing, false);
     expect(s.moodLabel, 'Happy');
+    expect(s.fullInLabel, isNull); // not charging
+  });
+
+  test('time to full while charging', () {
+    final s = OrbitStatus.fromJson({'auth': 1, 'charging': 1, 'fullin': 80});
+    expect(s.fullInLabel, 'Full in 1 h 20 min');
+    expect(OrbitStatus.fromJson({'auth': 1, 'charging': 1, 'fullin': -1}).fullInLabel, isNull);
   });
 
   test('builds commands', () {

@@ -1,5 +1,5 @@
 // Orbit Bluetooth protocol v1. Keep in step with protocol/BLE.md and
-// protocol/ble.h in this repository.
+// CatFace/ble.h in this repository.
 
 const orbitName = 'Orbit-Cat';
 const serviceUuid = '4f520001-3508-4858-912b-5322d6695a8f';
@@ -26,6 +26,7 @@ class OrbitStatus {
   final bool hearing;
   final String time;
   final int mood;
+  final int fullInMinutes; // -1 = not known or not charging
 
   const OrbitStatus({
     this.authed = false,
@@ -39,6 +40,7 @@ class OrbitStatus {
     this.hearing = true,
     this.time = '',
     this.mood = 0,
+    this.fullInMinutes = -1,
   });
 
   factory OrbitStatus.fromJson(Map<String, dynamic> j) {
@@ -55,10 +57,19 @@ class OrbitStatus {
       hearing: i('hearing', 1) == 1,
       time: (j['time'] as String?) ?? '',
       mood: i('mood', 0),
+      fullInMinutes: i('fullin', -1),
     );
   }
 
   String get moodLabel => mood >= 0 && mood < moodLabels.length ? moodLabels[mood] : '?';
+
+  /// "Full in 1 h 20 min", or null when not charging / not known.
+  String? get fullInLabel {
+    if (!charging || fullInMinutes < 0) return null;
+    if (fullInMinutes == 0) return 'Almost full';
+    final h = fullInMinutes ~/ 60, m = fullInMinutes % 60;
+    return 'Full in ${h > 0 ? '$h h ' : ''}$m min';
+  }
 
   String get powerLabel => charging ? 'Charging' : (usb ? 'Plugged in' : 'On battery');
 }

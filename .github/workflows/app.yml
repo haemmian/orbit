@@ -80,6 +80,10 @@ jobs:
           echo "// code: main_sketch.cpp" > build/CatFace/CatFace.ino
           arduino-cli compile -b "$FQBN" --output-dir out build/CatFace
           grep -a -o 'ORBITFW|CatFace|[0-9]*|[^|]*|' out/CatFace.ino.bin
+      - name: Which build is this (compare with a crash record's app SHA)
+        run: |
+          md5sum out/CatFace.ino.bin
+          sha256sum out/CatFace.ino.elf
       - name: Read a crash record (debug/coredump.bin, read from Orbit with esptool)
         if: hashFiles('debug/coredump.bin') != ''
         run: |

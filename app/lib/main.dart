@@ -222,7 +222,7 @@ class Dashboard extends StatelessWidget {
           ],
         ]),
       ),
-      const MusicCard(),
+      MusicCard(link: link),
       PhotoCard(link: link),
       if (s.lowBattery)
         const SlantCard(

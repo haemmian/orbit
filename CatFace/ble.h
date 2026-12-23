@@ -62,7 +62,7 @@ bool advertising = false;
 portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 struct Link { uint16_t handle = 0xffff; bool authed = false; const char* err = nullptr; uint32_t since = 0; };
 Link links[MAX_LINKS];
-char statusJson[320] = "{}";   // last authorised status, built on the main loop
+char statusJson[360] = "{}";   // last authorised status, built on the main loop
 
 // Commands waiting for the main loop
 struct Cmd { uint16_t handle; char text[80]; };
@@ -409,6 +409,13 @@ void loop() {
     if (on) NimBLEDevice::startAdvertising();
   }
   ams::poll();
+  // iPhone song without a cover: ask the app to look one up (it answers on ART + MUSIC "c=")
+  {
+    char need[181];   // fits one notification at the iPhone's usual MTU (185)
+    uint16_t h = music::sourceHandle;
+    if (musicChr && h != 0xffff && music::takeNeedArt(need, sizeof need))
+      musicChr->notify((const uint8_t*)need, strlen(need), h);
+  }
 }
 
 // A music button on Orbit: tell the phone the song came from.

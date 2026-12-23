@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:universal_ble/universal_ble.dart';
 
+import 'cover_lookup.dart';
 import 'firmware.dart';
 import 'protocol.dart';
 
@@ -42,6 +43,10 @@ class OrbitLink extends ChangeNotifier {
   BleCharacteristic? _command;
   BleCharacteristic? _otaData;
   BleCharacteristic? _photo;
+  BleCharacteristic? _music, _art; // iPhone: Orbit asks for song covers here
+  StreamSubscription? _musicSub;
+  final _covers = CoverLookup();
+  bool _sendingCover = false;
 
   // ---- photo ----
   bool sendingPhoto = false;
@@ -181,6 +186,22 @@ class OrbitLink extends ChangeNotifier {
       } catch (_) {
         _photo = null; // Orbit 1.3 or older: no photos yet
       }
+      // iPhone: Orbit gets the song from the iPhone itself (Apple Media Service),
+      // but no cover. It asks us ("need=art") and we look the cover up online.
+      // On Android the music link (OrbitMusicService.kt) sends the real cover.
+      _musicSub?.cancel();
+      _musicSub = null;
+      _music = _art = null;
+      if (!kIsWeb && Platform.isIOS) {
+        try {
+          _music = await d.getCharacteristic(musicUuid, service: serviceUuid);
+          _art = await d.getCharacteristic(artUuid, service: serviceUuid);
+          _musicSub = _music!.onValueReceived.listen(_onMusicBytes);
+          await _music!.notifications.subscribe();
+        } catch (_) {
+          _music = _art = null; // an Orbit without music
+        }
+      }
       _valueSub?.cancel();
       _valueSub = _status!.onValueReceived.listen(_onStatusBytes);
       await _status!.notifications.subscribe();
@@ -236,7 +257,9 @@ class OrbitLink extends ChangeNotifier {
     _valueSub?.cancel();
     _connSub?.cancel();
     _valueSub = _connSub = null;
-    _status = _command = _otaData = _photo = null;
+    _musicSub?.cancel();
+    _musicSub = null;
+    _status = _command = _otaData = _photo = _music = _art = null;
   }
 
   Future<void> disconnect() async {
@@ -339,6 +362,50 @@ class OrbitLink extends ChangeNotifier {
   Future<void> setClock() => _send(Cmd.time(DateTime.now()));
   Future<void> setSpin(int i) => _send(Cmd.spin(i));
   Future<void> removePhoto() => _send(Cmd.removePhoto);
+  Future<void> setMusicShow(int i) => _send(Cmd.musicShow(i));
+
+  // ---- song covers (iPhone) ------------------------------------------------------
+
+  /// "need=art\nt=<title>\na=<artist>" from Orbit: find the cover, send it.
+  void _onMusicBytes(Uint8List bytes) async {
+    final text = utf8.decode(bytes, allowMalformed: true);
+    if (!text.startsWith('need=art')) return;
+    String title = '', artist = '';
+    for (final line in text.split('\n')) {
+      if (line.startsWith('t=')) title = line.substring(2);
+      if (line.startsWith('a=')) artist = line.substring(2);
+    }
+    if (title.isEmpty || _sendingCover || sendingPhoto) return;
+    _sendingCover = true;
+    try {
+      final jpg = await _covers.find(title, artist);
+      if (jpg != null && state == LinkState.ready) await _sendCover(jpg, title);
+    } catch (_) {
+      // no cover this time; Orbit keeps its note picture
+    } finally {
+      _sendingCover = false;
+    }
+  }
+
+  Future<void> _sendCover(Uint8List jpg, String title) async {
+    final art = _art, music = _music;
+    if (art == null || music == null) return;
+    // iPhones pick their own MTU (usually 185): small pieces always fit
+    const piece = 170;
+    final key = 1 + Random().nextInt(0x7ffffffe);
+    Uint8List le(int v) => Uint8List.fromList([v & 255, (v >> 8) & 255, (v >> 16) & 255, (v >> 24) & 255]);
+    await art.write(Uint8List.fromList([0x42, ...le(key), ...le(jpg.length)]), withResponse: true); // 'B'
+    var n = 0;
+    for (var off = 0; off < jpg.length; off += piece) {
+      if (state != LinkState.ready || sendingPhoto) return;
+      final end = min(off + piece, jpg.length);
+      // Every 16th piece waits for Orbit's answer, so the phone never runs ahead.
+      await art.write(Uint8List.fromList([0x44, ...le(off), ...jpg.sublist(off, end)]), withResponse: ++n % 16 == 0);
+    }
+    await art.write(Uint8List.fromList([0x45, ...le(key)]), withResponse: true); // 'E'
+    // Tell Orbit which song it belongs to (it ignores it if the song changed meanwhile)
+    await music.write(utf8.encode('c=$key\nf=$title'), withResponse: true);
+  }
 
   // ---- photo ---------------------------------------------------------------------
 

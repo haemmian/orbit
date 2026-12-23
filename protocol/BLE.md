@@ -141,7 +141,8 @@ Actions build bundles the current CatFace firmware into the app.
 
 Orbit shows what the phone plays (YouTube Music or any other player): cover,
 song, artist and back / play-pause / skip buttons. A new song comes up on
-its own screen for about a minute (MUSIC_SHOW_S), then the screen goes dark.
+its own screen for a while (COMMAND `musicshow=0..3`: 30 s, 1 min (default),
+2 min, 5 min; STATUS `musicshow`), then the screen goes dark.
 Touching or picking Orbit up shows the song again while the phone reconnects.
 Swipe right from the cat to open it by hand, left to go back.
 
@@ -166,9 +167,11 @@ open) reads the music notification and writes, after `pin=...,q`:
 A write with only `p=` changes the play state and keeps the song.
 Orbit drops accents (é -> e) and leaves out letters its font doesn't have.
 
-**ART** writes: the cover as a baseline JPEG of exactly 200 x 200 pixels,
-at most 48 KB (about 10-15 KB at quality 80), in pieces. Numbers are
-little endian.
+**ART** writes: the cover as a baseline JPEG of exactly 464 x 464 pixels,
+at most 96 KB (about 25-50 KB at quality 75), in pieces. Numbers are
+little endian. It fills the whole round screen; the title and buttons sit
+see-through on a dark fade over its lower part. Every 16th `D` piece is a
+write with response, so the phone never runs ahead.
 
 | First byte | Then | |
 |---|---|---|
@@ -185,7 +188,12 @@ iPhones don't let apps see what another app plays, so Orbit asks the iPhone
 itself (CatFace/ams.h). After a phone typed the PIN, Orbit looks for Apple's
 media service on that phone. On an iPhone it asks to pair once ("Pair with
 Orbit-Cat?"), then gets the title, artist and play state, and sends the
-buttons as AMS remote commands. AMS has no cover, so Orbit shows a note.
+buttons as AMS remote commands. AMS has no cover, so for each new song
+Orbit notifies MUSIC `need=art\nt=<title>\na=<artist>` to the iPhone app.
+The app looks the cover up with Apple's iTunes Search API (only title and
+artist go out), sends it to ART as above, then writes MUSIC
+`c=<key>\nf=<title>`; Orbit takes it if `<title>` is still the song playing.
+When nothing is found Orbit keeps the note picture.
 If pairing gets stuck after reflashing Orbit, forget Orbit-Cat in the
 iPhone's Bluetooth settings and connect again.
 

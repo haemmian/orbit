@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'orbit_link.dart';
+import 'protocol.dart';
 import 'style.dart';
 
 /// "Music on Orbit": Orbit shows the song that plays on the phone (YouTube
@@ -14,7 +16,8 @@ import 'style.dart';
 /// iPhone: Orbit asks the iPhone directly (Apple Media Service), nothing to
 /// turn on here; the iPhone asks to pair once.
 class MusicCard extends StatefulWidget {
-  const MusicCard({super.key});
+  final OrbitLink link;
+  const MusicCard({super.key, required this.link});
 
   @override
   State<MusicCard> createState() => _MusicCardState();
@@ -57,16 +60,42 @@ class _MusicCardState extends State<MusicCard> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     const bold = TextStyle(color: ink, fontWeight: FontWeight.w700);
     const small = TextStyle(color: Colors.black54);
+    final show = widget.link.status.musicShow;
+    // How long a new song stays on Orbit's screen (Orbit 1.6 and later)
+    final showTime = show < 0
+        ? const SizedBox.shrink()
+        : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const SizedBox(height: 12),
+            const Text('A song stays on the screen for', style: bold),
+            const SizedBox(height: 6),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              for (var i = 0; i < musicShowLabels.length; i++)
+                ChoiceChip(
+                  label: Text(musicShowLabels[i]),
+                  selected: show == i,
+                  onSelected: (_) => widget.link.setMusicShow(i),
+                  selectedColor: red,
+                  backgroundColor: Colors.white,
+                  labelStyle: TextStyle(color: show == i ? Colors.white : ink, fontWeight: FontWeight.w700),
+                  shape: const RoundedRectangleBorder(),
+                  showCheckmark: false,
+                ),
+            ]),
+            const SizedBox(height: 4),
+            const Text('Then the screen goes dark. Touch Orbit to see the song again.', style: small),
+          ]);
     if (!_android) {
-      return const SlantCard(
+      return SlantCard(
         title: 'MUSIC',
         light: true,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('When your iPhone plays a song, Orbit shows it with back, play and skip buttons.', style: bold),
-          SizedBox(height: 6),
-          Text('The first time, your iPhone asks to pair with Orbit-Cat. Tap Pair. '
+          const Text('When your iPhone plays a song, Orbit shows it with its cover and back, play and skip buttons.',
+              style: bold),
+          const SizedBox(height: 6),
+          const Text('The first time, your iPhone asks to pair with Orbit-Cat. Tap Pair. '
               'Keep this app open so Orbit finds the phone again after its screen was dark. '
-              'Song covers only come with Android phones.', style: small),
+              'The app finds the cover online from the song\'s title and artist.', style: small),
+          showTime,
         ]),
       );
     }
@@ -93,9 +122,8 @@ class _MusicCardState extends State<MusicCard> with WidgetsBindingObserver {
             style: TextButton.styleFrom(padding: EdgeInsets.zero),
             child: const Text('Open App info', style: TextStyle(color: ink, decoration: TextDecoration.underline)),
           ),
-        ] else
-          const Text('A new song shows for about a minute, then Orbit\'s screen goes dark. '
-              'Touch Orbit to see it again.', style: small),
+        ],
+        showTime,
       ]),
     );
   }

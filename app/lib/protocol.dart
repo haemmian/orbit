@@ -7,6 +7,15 @@ const statusUuid = '4f520002-3508-4858-912b-5322d6695a8f';
 const commandUuid = '4f520003-3508-4858-912b-5322d6695a8f';
 const otaUuid = '4f520004-3508-4858-912b-5322d6695a8f'; // firmware bytes (write without response)
 const photoUuid = '4f520008-3508-4858-912b-5322d6695a8f'; // photo JPEG pieces (Orbit 1.4 and later)
+const musicUuid = '4f520006-3508-4858-912b-5322d6695a8f'; // song text; Orbit asks "need=art" here
+const artUuid = '4f520007-3508-4858-912b-5322d6695a8f'; // song cover JPEG pieces
+
+/// Song covers are square JPEGs of this many pixels; they fill Orbit's screen.
+const coverSize = 464;
+const coverMaxBytes = 96 * 1024; // CatFace/music.h JPG_MAX
+
+/// How long a new song stays on Orbit's screen (musicshow=0..3).
+const musicShowLabels = ['30 s', '1 min', '2 min', '5 min'];
 
 /// Orbit's photos are square JPEGs of this many pixels (CatFace/photo_ui.h PHOTO_N).
 const photoSize = 464;
@@ -48,6 +57,7 @@ class OrbitStatus {
   final int photoKey; // the photo Orbit shows, 0 = none
   final int spin; // 0..4, see spinLabels
   final String? photoError; // why the last photo did not arrive
+  final int musicShow; // 0..3, see musicShowLabels; -1 = this Orbit has no such setting
 
   const OrbitStatus({
     this.authed = false,
@@ -69,6 +79,7 @@ class OrbitStatus {
     this.photoKey = 0,
     this.spin = 1,
     this.photoError,
+    this.musicShow = -1,
   });
 
   factory OrbitStatus.fromJson(Map<String, dynamic> j) {
@@ -93,6 +104,7 @@ class OrbitStatus {
       photoKey: i('pho', 0),
       spin: i('spin', 1).clamp(0, 4),
       photoError: j['phoerr'] as String?,
+      musicShow: i('musicshow', -1).clamp(-1, 3),
     );
   }
 
@@ -144,6 +156,7 @@ class Cmd {
   static const otaCancel = 'ota=cancel';
   static String spin(int i) => 'spin=$i';
   static const removePhoto = 'photo=0';
+  static String musicShow(int i) => 'musicshow=$i';
 }
 
 /// Update progress from a STATUS message (keys ota, got, otaerr).

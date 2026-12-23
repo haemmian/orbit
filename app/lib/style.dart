@@ -67,43 +67,68 @@ class Logo extends StatelessWidget {
 }
 
 /// A slanted card with a hard shadow. [light] = white card, else red.
+///
+/// The slant is a fixed number of pixels, whatever the card's height, and the
+/// content is padded by that much on both sides, so text and switches always
+/// stay inside the card (tall cards, large system text, narrow phones).
 class SlantCard extends StatelessWidget {
   final String title;
   final Widget child;
   final bool light;
   const SlantCard({super.key, required this.title, required this.child, this.light = false});
 
+  static const slant = 12.0;
+
   @override
   Widget build(BuildContext context) {
     final fg = light ? ink : Colors.white;
     return Padding(
       padding: const EdgeInsets.only(bottom: 26, right: 8),
-      child: Transform(
-        transform: Matrix4.skewX(-0.1),
-        child: Container(
-          decoration: BoxDecoration(
-            color: light ? paper : red,
-            boxShadow: [BoxShadow(color: light ? red : darkRed, offset: const Offset(7, 8))],
-          ),
-          padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
-          child: Transform(
-            transform: Matrix4.skewX(0.1),
-            child: DefaultTextStyle.merge(
-              style: TextStyle(color: fg, fontSize: 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title, style: TextStyle(fontFamily: display, fontSize: 24, letterSpacing: 1, color: fg)),
-                  const SizedBox(height: 8),
-                  child,
-                ],
-              ),
+      child: CustomPaint(
+        painter: _SlantPainter(fill: light ? paper : red, shadow: light ? red : darkRed),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18 + slant, 14, 18 + slant, 18),
+          child: DefaultTextStyle.merge(
+            style: TextStyle(color: fg, fontSize: 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: TextStyle(fontFamily: display, fontSize: 24, letterSpacing: 1, color: fg)),
+                const SizedBox(height: 8),
+                child,
+              ],
             ),
           ),
         ),
       ),
     );
   }
+}
+
+/// Parallelogram leaning right: the top edge starts [SlantCard.slant] in from
+/// the left, the bottom edge ends that far in from the right.
+class _SlantPainter extends CustomPainter {
+  final Color fill, shadow;
+  const _SlantPainter({required this.fill, required this.shadow});
+
+  Path _shape(Size s, Offset o) {
+    const k = SlantCard.slant;
+    return Path()
+      ..moveTo(o.dx + k, o.dy)
+      ..lineTo(o.dx + s.width, o.dy)
+      ..lineTo(o.dx + s.width - k, o.dy + s.height)
+      ..lineTo(o.dx, o.dy + s.height)
+      ..close();
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawPath(_shape(size, const Offset(7, 8)), Paint()..color = shadow);
+    canvas.drawPath(_shape(size, Offset.zero), Paint()..color = fill);
+  }
+
+  @override
+  bool shouldRepaint(_SlantPainter old) => old.fill != fill || old.shadow != shadow;
 }
 
 /// A loud black (or red) button.

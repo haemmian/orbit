@@ -31,6 +31,7 @@
 #include "web.h"
 #include "ble.h"      // Bluetooth link to the phone app (protocol/BLE.md)
 #include "orbitqr.h"
+#include "driver/gpio.h"
 
 // ---- Board pins (Waveshare 1.75 pin_config.h)
 constexpr int PIN_QSPI_CS = 12, PIN_QSPI_CLK = 38;
@@ -67,8 +68,12 @@ constexpr float CALM_G = 0.08f;          // jolts below this count as "held stil
 // Power: CPU clock, frame time while awake / while the cat sleeps, and how long
 // Orbit's Wi-Fi stays on after leaving the Website page with no phone connected.
 constexpr uint32_t CPU_MHZ = 160;
-constexpr uint32_t FRAME_MS = 33, ASLEEP_FRAME_MS = 100;
+constexpr uint32_t FRAME_MS = 33, ASLEEP_FRAME_MS = 250;   // the sleeping cat only needs ~4 fps
 constexpr uint32_t WIFI_AFTER_PAGE_MS = 60000;
+// Screen off: the chip sleeps and checks for a pick-up this often; a touch wakes
+// it at once through the touch chip's interrupt pin. Lower clock while off.
+constexpr uint32_t OFF_CHECK_MS = 200;
+constexpr uint32_t OFF_CPU_MHZ = 80;
 
 // Motion sensor axes relative to the screen (copied from WaterPuck, already
 // checked on this board).
@@ -205,8 +210,10 @@ void drawFrame(const cat::FaceState& s, const cat::WatchView& w, const cat::QrVi
 void wakeUp(uint32_t now) {
   if (power == OFF) {
     power = AWAKE;
+    setCpuFrequencyMhz(CPU_MHZ);
+    gfx->displayOn();          // out of the panel's sleep mode
     imu.lowPower(false);
-    audio::enabled = true;
+    audio::wake();
     screen = Screen::Face;
     ble::start();
   }
@@ -408,6 +415,7 @@ void setup() {
   if (touchOk) {
     touch.setMaxCoordinates(cat::N, cat::N);
     touch.setMirrorXY(true, true);
+    pinMode(PIN_TP_INT, INPUT_PULLUP);   // read before light sleep (touch wakes the chip)
     Serial.println("Touch ok");
   } else {
     Serial.println("Touch chip not found (petting off).");
@@ -488,21 +496,34 @@ void loop() {
     power = OFF;
     gfx->setBrightness(0);
     gfx->fillScreen(0x0000);
+    gfx->displayOff();         // panel sleep mode: a black AMOLED still draws power, this doesn't
     imu.lowPower(true);
-    audio::enabled = false;
-    audio::purr = false;
+    audio::sleep();            // speaker and microphone chips off
     if (web::phones() == 0) web::stop();
     ble::stop();   // the app reconnects by itself when Orbit wakes up
+    setCpuFrequencyMhz(OFF_CPU_MHZ);
   }
   if (power == OFF) {
     // On battery, sleep the chip between checks. On USB, stay awake so the USB
     // port (uploads, serial) keeps working.
     if (!battery.usb && !web::on) {
       Serial.flush();
-      esp_sleep_enable_timer_wakeup(100000);
+      esp_sleep_enable_timer_wakeup(OFF_CHECK_MS * 1000);
+      // Touch wakes the chip right away (the touch chip pulls its INT pin low).
+      // Only if the pin is high now; if it's stuck low we just use the timer.
+      const gpio_num_t tpInt = (gpio_num_t)PIN_TP_INT;
+      const bool touchWake = touchOk && digitalRead(PIN_TP_INT) == HIGH;
+      if (touchWake) {
+        gpio_wakeup_enable(tpInt, GPIO_INTR_LOW_LEVEL);
+        esp_sleep_enable_gpio_wakeup();
+      }
       esp_light_sleep_start();
+      if (touchWake) {
+        esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
+        gpio_wakeup_disable(tpInt);
+      }
     } else {
-      delay(100);
+      delay(OFF_CHECK_MS);
     }
     return;
   }
@@ -648,6 +669,9 @@ void loop() {
   // time the CPU idles instead of drawing frames nobody can tell apart.
   {
     uint32_t frameMs = (mood == Mood::Asleep && screen == Screen::Face) ? ASLEEP_FRAME_MS : FRAME_MS;
+    // Keep looking at the touch chip while waiting, so a quick tap isn't missed
+    // between the sleeping cat's slow frames.
+    while (millis() - now + 40 < frameMs && !touching) { delay(40); readTouch(millis()); }
     uint32_t spent = millis() - now;
     if (spent < frameMs) delay(frameMs - spent);
   }

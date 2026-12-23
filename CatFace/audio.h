@@ -31,6 +31,7 @@ volatile bool purr = false;
 volatile bool chirpReq = false;
 volatile bool loud = false;
 volatile float level = 0;
+volatile uint32_t wokeMs = 0;   // microphones just powered up again: ignore their pop
 bool ok = false;
 
 static void es7210Write(uint8_t reg, uint8_t v) {
@@ -61,8 +62,10 @@ static bool es7210Init() {
   return true;
 }
 
+static es8311_handle_t spk = nullptr;
 static bool es8311Init() {
-  es8311_handle_t h = es8311_create(0, ES8311_ADDRESS_0);
+  if (!spk) spk = es8311_create(0, ES8311_ADDRESS_0);   // once; init() below can run again
+  es8311_handle_t h = spk;
   if (!h) return false;
   const es8311_clock_config_t clk = {
     .mclk_inverted = false,
@@ -146,7 +149,7 @@ static void task(void*) {
 
     size_t got = i2s.readBytes((char*)in, sizeof in);
     int ns = got / 2;
-    if (ns > 0 && now - startMs > 800) {   // skip the microphones' power-on pop
+    if (ns > 0 && now - startMs > 800 && now - wokeMs > 800) {   // skip the microphones' power-on pop
       double acc = 0;
       for (int i = 0; i < ns; i++) acc += (double)in[i] * in[i];
       float rms = sqrtf(acc / ns);
@@ -185,6 +188,39 @@ bool begin() {
   ok = spk || mic;
   if (ok) xTaskCreatePinnedToCore(task, "audio", 4096, nullptr, 2, nullptr, 0);
   return ok;
+}
+
+// ---- Power: while Orbit's screen is off, both audio chips are put to sleep (no
+// microphone bias, no speaker output stage). Sequences from Espressif's
+// esp_codec_dev drivers (es7210_stop, es8311_suspend). wake() sets them up again.
+static void es8311Write(uint8_t reg, uint8_t v) {
+  Wire.beginTransmission(0x18); Wire.write(reg); Wire.write(v); Wire.endTransmission();
+}
+bool asleep = false;
+
+void sleep() {
+  enabled = false;
+  purr = false;
+  digitalWrite(PIN_PA, LOW);
+  if (!ok || asleep) return;
+  asleep = true;
+  const uint8_t mic[][2] = {{0x47, 0xFF}, {0x48, 0xFF}, {0x49, 0xFF}, {0x4A, 0xFF}, {0x4B, 0xFF},
+                            {0x4C, 0xFF}, {0x40, 0xC0}, {0x01, 0x7F}, {0x06, 0x07}};
+  for (auto& r : mic) es7210Write(r[0], r[1]);
+  const uint8_t sp[][2] = {{0x32, 0x00}, {0x17, 0x00}, {0x0E, 0xFF}, {0x12, 0x02}, {0x14, 0x00},
+                           {0x0D, 0xFA}, {0x15, 0x00}, {0x02, 0x10}, {0x00, 0x00}, {0x00, 0x1F},
+                           {0x01, 0x30}, {0x01, 0x00}, {0x45, 0x00}, {0x0D, 0xFC}, {0x02, 0x00}};
+  for (auto& r : sp) es8311Write(r[0], r[1]);
+}
+
+void wake() {
+  if (ok && asleep) {
+    es8311Init();
+    es7210Init();
+    asleep = false;
+    wokeMs = millis();
+  }
+  enabled = true;
 }
 
 void chirp() { chirpReq = true; }

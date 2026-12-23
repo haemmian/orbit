@@ -139,15 +139,15 @@ void iconGear(Pen<G>& p, float x, float y, float r, uint16_t c, uint16_t hole) {
 template <class G>
 void iconQr(Pen<G>& p, float x, float y, float s, uint16_t c, uint16_t bg) {
   const float m = s / 7;   // 7 x 7 grid
-  auto sq = [&](float gx, float gy, float n, uint16_t col) {
+  auto qrCell = [&](float gx, float gy, float n, uint16_t col) {
     float x0 = x - s / 2 + gx * m, y0 = y - s / 2 + gy * m;
     p.quad(x0, y0, x0 + n * m, y0, x0 + n * m, y0 + n * m, x0, y0 + n * m, col);
   };
   const int fx[3] = {0, 4, 0}, fy[3] = {0, 0, 4};
   for (int i = 0; i < 3; i++) {
-    sq(fx[i], fy[i], 3, c); sq(fx[i] + 0.5f, fy[i] + 0.5f, 2, bg); sq(fx[i] + 1, fy[i] + 1, 1, c);
+    qrCell(fx[i], fy[i], 3, c); qrCell(fx[i] + 0.5f, fy[i] + 0.5f, 2, bg); qrCell(fx[i] + 1, fy[i] + 1, 1, c);
   }
-  sq(4, 4, 1, c); sq(6, 4, 1, c); sq(5, 5, 1, c); sq(4, 6, 1, c); sq(6, 6, 1, c);
+  qrCell(4, 4, 1, c); qrCell(6, 4, 1, c); qrCell(5, 5, 1, c); qrCell(4, 6, 1, c); qrCell(6, 6, 1, c);
 }
 
 // Horizontal battery, level 0..1.

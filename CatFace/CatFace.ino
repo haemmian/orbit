@@ -544,7 +544,7 @@ void loop() {
 
   // ---- Power: screen off after a long rest, check 10x a second for touch or a pick-up.
   uint32_t still = idleS(now);
-  if (power == AWAKE && offAfterS() && still >= offAfterS()) {
+  if (power == AWAKE && offAfterS() && still >= offAfterS() && !ota::busy()) {   // never during an update
     power = OFF;
     gfx->setBrightness(0);
     gfx->fillScreen(0x0000);

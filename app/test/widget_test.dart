@@ -1,0 +1,29 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orbit_app/protocol.dart';
+
+void main() {
+  test('parses a locked status', () {
+    final s = OrbitStatus.fromJson({'v': 1, 'auth': 0, 'err': 'pin'});
+    expect(s.authed, false);
+    expect(s.error, 'pin');
+  });
+
+  test('parses a full status', () {
+    final s = OrbitStatus.fromJson({
+      'v': 1, 'auth': 1, 'percent': 82, 'charging': 0, 'usb': 1, 'mv': 3984,
+      'brightness': 3, 'sleep': 5, 'hearing': 0, 'time': '14:05, 23.12.2026', 'mood': 3,
+    });
+    expect(s.authed, true);
+    expect(s.percent, 82);
+    expect(s.powerLabel, 'Plugged in');
+    expect(s.hearing, false);
+    expect(s.moodLabel, 'Happy');
+  });
+
+  test('builds commands', () {
+    expect(Cmd.pin('1020'), 'pin=1020');
+    expect(Cmd.hearing(true), 'hearing=1');
+    final t = DateTime.fromMillisecondsSinceEpoch(1798034700000);
+    expect(Cmd.time(t), startsWith('time=1798034700,'));
+  });
+}

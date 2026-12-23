@@ -1,0 +1,307 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:universal_ble/universal_ble.dart';
+
+import 'protocol.dart';
+
+enum LinkState {
+  bluetoothOff, // Bluetooth is off or not allowed
+  idle, // not connected, not looking
+  scanning, // looking for Orbit
+  connecting,
+  needPin, // connected, waiting for the PIN
+  ready, // connected and unlocked
+}
+
+/// The one Bluetooth link to Orbit. Screens listen to it and call its methods.
+class OrbitLink extends ChangeNotifier {
+  LinkState state = LinkState.idle;
+  OrbitStatus status = const OrbitStatus();
+  String? message; // short line for the user, e.g. "Wrong PIN"
+  final List<BleDevice> found = [];
+
+  BleDevice? _device;
+  BleCharacteristic? _status;
+  BleCharacteristic? _command;
+  StreamSubscription? _scanSub, _connSub, _valueSub, _availSub;
+  Timer? _scanTimer, _retryTimer;
+  String? _savedId, _savedPin;
+  bool _userDisconnected = false;
+
+  static const _kDevice = 'orbit.device';
+  static const _kPin = 'orbit.pin';
+
+  Future<void> init() async {
+    final prefs = await SharedPreferences.getInstance();
+    _savedId = prefs.getString(_kDevice);
+    _savedPin = prefs.getString(_kPin);
+
+    _availSub = UniversalBle.availabilityStream.listen(_onAvailability);
+    _onAvailability(await UniversalBle.getBluetoothAvailabilityState());
+  }
+
+  bool get hasSavedOrbit => _savedId != null;
+
+  void _onAvailability(AvailabilityState a) {
+    if (a == AvailabilityState.poweredOn) {
+      if (state == LinkState.bluetoothOff) {
+        _set(LinkState.idle);
+        if (_savedId != null) findOrbit();
+      }
+    } else if (a == AvailabilityState.poweredOff ||
+        a == AvailabilityState.unauthorized ||
+        a == AvailabilityState.unsupported) {
+      _cleanupLink();
+      message = a == AvailabilityState.unauthorized
+          ? 'Allow Bluetooth for Orbit in your phone settings.'
+          : a == AvailabilityState.unsupported
+              ? 'This phone has no Bluetooth LE.'
+              : 'Turn Bluetooth on to reach Orbit.';
+      _set(LinkState.bluetoothOff);
+    }
+  }
+
+  // ---- finding Orbit ---------------------------------------------------------
+
+  /// Look for Orbits nearby. Connects by itself to the one used last time.
+  Future<void> findOrbit() async {
+    if (state == LinkState.scanning || state == LinkState.connecting) return;
+    _userDisconnected = false;
+    message = null;
+    try {
+      await UniversalBle.requestPermissions();
+    } catch (_) {
+      message = 'Orbit needs the Bluetooth permission to find your cat.';
+      _set(LinkState.idle);
+      return;
+    }
+    found.clear();
+    _set(LinkState.scanning);
+    _scanSub?.cancel();
+    _scanSub = UniversalBle.scanStream.listen((d) {
+      if (found.every((f) => f.deviceId != d.deviceId)) {
+        found.add(d);
+        notifyListeners();
+      }
+      if (d.deviceId == _savedId) connect(d);
+    });
+    try {
+      await UniversalBle.startScan(
+        scanFilter: ScanFilter(withServices: [serviceUuid]),
+        platformConfig: PlatformConfig(android: AndroidOptions(legacy: true)),
+      );
+    } catch (e) {
+      message = 'Could not start looking: $e';
+      _set(LinkState.idle);
+      return;
+    }
+    _scanTimer?.cancel();
+    _scanTimer = Timer(const Duration(seconds: 12), () async {
+      if (state != LinkState.scanning) return;
+      await _stopScan();
+      message = found.isEmpty
+          ? 'No Orbit found. Wake Orbit up (touch it or pick it up) and try again.'
+          : null;
+      _set(LinkState.idle);
+    });
+  }
+
+  Future<void> _stopScan() async {
+    _scanTimer?.cancel();
+    await _scanSub?.cancel();
+    _scanSub = null;
+    try {
+      await UniversalBle.stopScan();
+    } catch (_) {}
+  }
+
+  // ---- connecting ------------------------------------------------------------
+
+  Future<void> connect(BleDevice d) async {
+    if (state == LinkState.connecting || state == LinkState.needPin || state == LinkState.ready) {
+      return;
+    }
+    await _stopScan();
+    _retryTimer?.cancel();
+    _device = d;
+    _set(LinkState.connecting);
+    try {
+      _connSub?.cancel();
+      _connSub = d.connectionStream.listen((connected) {
+        if (!connected) _onLost();
+      });
+      await d.connect(timeout: const Duration(seconds: 15));
+      await d.discoverServices();
+      if (!kIsWeb && Platform.isAndroid) {
+        try {
+          await d.requestMtu(247); // a whole STATUS fits in one notification
+        } catch (_) {}
+      }
+      _status = await d.getCharacteristic(statusUuid, service: serviceUuid);
+      _command = await d.getCharacteristic(commandUuid, service: serviceUuid);
+      _valueSub?.cancel();
+      _valueSub = _status!.onValueReceived.listen(_onStatusBytes);
+      await _status!.notifications.subscribe();
+
+      final prefs = await SharedPreferences.getInstance();
+      _savedId = d.deviceId;
+      await prefs.setString(_kDevice, d.deviceId);
+
+      _set(LinkState.needPin);
+      if (_savedPin != null) {
+        await _write(Cmd.pin(_savedPin!));
+      } else {
+        await _readStatus();
+      }
+    } catch (e) {
+      message = 'Could not connect to Orbit. Is it awake?';
+      _cleanupLink();
+      _set(LinkState.idle);
+      _scheduleRetry();
+    }
+  }
+
+  void _onLost() {
+    if (state == LinkState.idle ||
+        state == LinkState.bluetoothOff ||
+        state == LinkState.connecting) {
+      return; // connect() handles its own failures
+    }
+    final wasReady = state == LinkState.ready;
+    _cleanupLink();
+    message = wasReady ? 'Orbit went to sleep. Waiting for it to wake up...' : null;
+    _set(LinkState.idle);
+    _scheduleRetry();
+  }
+
+  /// Orbit stops Bluetooth when its screen goes off. Look again now and then,
+  /// so the app is back as soon as the cat wakes up.
+  void _scheduleRetry() {
+    if (_userDisconnected || _savedId == null) return;
+    _retryTimer?.cancel();
+    _retryTimer = Timer(const Duration(seconds: 5), () {
+      if (state == LinkState.idle) findOrbit();
+    });
+  }
+
+  void _cleanupLink() {
+    _valueSub?.cancel();
+    _connSub?.cancel();
+    _valueSub = _connSub = null;
+    _status = _command = null;
+  }
+
+  Future<void> disconnect() async {
+    _userDisconnected = true;
+    _retryTimer?.cancel();
+    await _stopScan();
+    final d = _device;
+    if (_command != null) {
+      try {
+        await _write(Cmd.bye);
+      } catch (_) {}
+    }
+    _cleanupLink();
+    try {
+      await d?.disconnect();
+    } catch (_) {}
+    message = null;
+    _set(LinkState.idle);
+  }
+
+  /// Forget this Orbit and its PIN (e.g. to pair another one).
+  Future<void> forget() async {
+    await disconnect();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kDevice);
+    await prefs.remove(_kPin);
+    _savedId = _savedPin = null;
+    status = const OrbitStatus();
+    notifyListeners();
+  }
+
+  // ---- talking -----------------------------------------------------------------
+
+  void _onStatusBytes(Uint8List bytes) {
+    Map<String, dynamic> j;
+    try {
+      j = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+    } catch (_) {
+      _readStatus(); // cut off by a small MTU: a read is never cut
+      return;
+    }
+    status = OrbitStatus.fromJson(j);
+    if (status.authed) {
+      message = null;
+      if (state != LinkState.ready) _set(LinkState.ready);
+    } else {
+      if (status.error == 'pin') {
+        message = 'Wrong PIN.';
+        _forgetPin();
+      } else if (status.error == 'wait') {
+        message = 'Too many tries. Wait 30 seconds.';
+      }
+      _set(LinkState.needPin);
+    }
+    notifyListeners();
+  }
+
+  Future<void> _readStatus() async {
+    try {
+      final v = await _status?.read();
+      if (v != null) _onStatusBytes(v);
+    } catch (_) {}
+  }
+
+  Future<void> _write(String text) async {
+    final c = _command;
+    if (c == null) return;
+    await c.write(utf8.encode(text), withResponse: true);
+  }
+
+  Future<void> sendPin(String pin) async {
+    _savedPin = pin;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kPin, pin); // kept if Orbit accepts it
+    await _write(Cmd.pin(pin));
+  }
+
+  Future<void> _forgetPin() async {
+    _savedPin = null;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kPin);
+  }
+
+  Future<void> setBrightness(int i) => _send(Cmd.brightness(i));
+  Future<void> setSleep(int i) => _send(Cmd.sleep(i));
+  Future<void> setHearing(bool on) => _send(Cmd.hearing(on));
+  Future<void> setClock() => _send(Cmd.time(DateTime.now()));
+
+  Future<void> _send(String text) async {
+    try {
+      await _write(text);
+    } catch (e) {
+      message = 'Orbit did not get that. Try again.';
+      notifyListeners();
+    }
+  }
+
+  void _set(LinkState s) {
+    state = s;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _availSub?.cancel();
+    _scanTimer?.cancel();
+    _retryTimer?.cancel();
+    _scanSub?.cancel();
+    _cleanupLink();
+    super.dispose();
+  }
+}

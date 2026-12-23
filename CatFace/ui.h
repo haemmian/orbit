@@ -184,7 +184,7 @@ struct BatteryInfo {
 
 struct Settings {
   int brightness = 3;      // index into BRIGHTNESS_LEVELS
-  int sleep = 2;           // index into SLEEP_OPTIONS
+  int sleep = 1;           // index into SLEEP_OPTIONS (1 = 2 min, saves battery)
   bool hearing = true;
 };
 static const uint8_t BRIGHTNESS_LEVELS[5] = {40, 90, 140, 200, 255};

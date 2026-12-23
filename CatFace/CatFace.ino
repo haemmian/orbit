@@ -163,6 +163,13 @@ void loadSettings() {
   settings.brightness = constrain(prefs.getInt("bri", settings.brightness), 0, 4);
   settings.sleep = constrain(prefs.getInt("slp", settings.sleep), 0, 5);
   settings.hearing = prefs.getBool("hear", settings.hearing);
+  // Settings version 2: the screen-off default went from 5 min to 2 min (battery).
+  // An Orbit that still has the old default 5 min saved moves to 2 min once;
+  // any other choice made in the menu or the app is kept.
+  if (prefs.getInt("ver", 1) < 2) {
+    if (settings.sleep == 2) { settings.sleep = 1; prefs.putInt("slp", 1); }
+    prefs.putInt("ver", 2);
+  }
   wifiPass = prefs.getString("wpass", "");
   if (wifiPass.length() < 8) {   // made once per Orbit, shown only inside the QR code
     const char* abc = "abcdefghjkmnpqrstuvwxyz23456789";

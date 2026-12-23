@@ -24,7 +24,7 @@ jobs:
   firmware:
     runs-on: ubuntu-latest
     env:
-      FQBN: "espressif:esp32:esp32s3:PSRAM=opi,FlashSize=16M,CDCOnBoot=cdc,PartitionScheme=app3M_fat9M_16MB"
+      FQBN: "esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M,CDCOnBoot=cdc,PartitionScheme=app3M_fat9M_16MB"
     steps:
       - uses: actions/checkout@v4
       - uses: arduino/setup-arduino-cli@v2

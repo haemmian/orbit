@@ -219,7 +219,8 @@ struct FrameJob {
 void renderStrip(const FrameJob& j, uint16_t* buf, int y, int rows) {
   cat::Strip strip{buf};
   // Screens that paint every visible pixel themselves skip clearing the strip.
-  const bool full = screen == Screen::Photo && cat::photoFillsScreen(*j.ph);
+  const bool full = (screen == Screen::Photo && cat::photoFillsScreen(*j.ph)) ||
+                    (screen == Screen::Music && j.m->art);   // a cover fills the screen too
   if (!full)
     for (int i = 0; i < cat::N * rows; i++) buf[i] = colors.bg;
   {

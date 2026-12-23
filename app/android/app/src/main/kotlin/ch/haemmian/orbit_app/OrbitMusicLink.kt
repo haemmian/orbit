@@ -46,8 +46,8 @@ class OrbitMusicLink(
         const val TAG = "OrbitMusic"
         val SERVICE: UUID = UUID.fromString("4f520001-3508-4858-912b-5322d6695a8f")
         val COMMAND: UUID = UUID.fromString("4f520003-3508-4858-912b-5322d6695a8f")
-        val MUSIC: UUID = UUID.fromString("4f520004-3508-4858-912b-5322d6695a8f")
-        val ART: UUID = UUID.fromString("4f520005-3508-4858-912b-5322d6695a8f")
+        val MUSIC: UUID = UUID.fromString("4f520006-3508-4858-912b-5322d6695a8f")
+        val ART: UUID = UUID.fromString("4f520007-3508-4858-912b-5322d6695a8f")
         val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
         const val LET_GO_MS = 3 * 60_000L // nothing playing this long: stop waiting for Orbit
     }

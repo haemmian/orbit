@@ -30,8 +30,8 @@ const char* NAME = "Orbit-Cat";
 const char* SERVICE_UUID = "4f520001-3508-4858-912b-5322d6695a8f";
 const char* STATUS_UUID = "4f520002-3508-4858-912b-5322d6695a8f";
 const char* COMMAND_UUID = "4f520003-3508-4858-912b-5322d6695a8f";
-const char* MUSIC_UUID = "4f520004-3508-4858-912b-5322d6695a8f";
-const char* ART_UUID = "4f520005-3508-4858-912b-5322d6695a8f";
+const char* MUSIC_UUID = "4f520006-3508-4858-912b-5322d6695a8f";
+const char* ART_UUID = "4f520007-3508-4858-912b-5322d6695a8f";
 // Right after waking up Orbit advertises fast for a while, so a phone that
 // waits for it (the music link on Android) is back within a second or two.
 constexpr uint32_t FAST_ADV_MS = 20000;

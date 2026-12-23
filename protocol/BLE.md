@@ -28,8 +28,8 @@ All values are UTF-8 text.
 |---|---|---|
 | STATUS | `4f520002-3508-4858-912b-5322d6695a8f` | read, notify |
 | COMMAND | `4f520003-3508-4858-912b-5322d6695a8f` | write (with response) |
-| MUSIC | `4f520004-3508-4858-912b-5322d6695a8f` | write, notify |
-| ART | `4f520005-3508-4858-912b-5322d6695a8f` | write, write without response |
+| MUSIC | `4f520006-3508-4858-912b-5322d6695a8f` | write, notify |
+| ART | `4f520007-3508-4858-912b-5322d6695a8f` | write, write without response |
 
 ### STATUS (Orbit -> phone)
 

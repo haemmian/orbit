@@ -18,7 +18,7 @@ name: Orbit app
 
 on:
   push:
-    paths: ["app/**", "CatFace/**", ".github/workflows/app.yml"]
+    paths: ["app/**", "CatFace/**", "debug/**", ".github/workflows/app.yml"]
   workflow_dispatch:
     inputs:
       ios:

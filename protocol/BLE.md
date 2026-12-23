@@ -2,7 +2,7 @@
 
 How the Orbit phone app (`app/`) talks to Orbit over Bluetooth Low Energy.
 The firmware side is [../CatFace/ble.h](../CatFace/ble.h).
-It replaces the Wi-Fi website: Orbit no longer has to run a Wi-Fi network and
+It replaced Orbit's old Wi-Fi website (since removed): Orbit no longer has to run a Wi-Fi network and
 web server, it only advertises over BLE and answers small messages.
 
 The ESP32-S3 has BLE 5 only (no classic Bluetooth), which is all this needs.
@@ -43,7 +43,7 @@ A JSON object. Before the PIN is accepted on this connection it holds only:
 {"v":1,"auth":0,"err":"wait"}    // 5 wrong PINs: locked for 30 s
 ```
 
-After the PIN, it is the same JSON the website's `/api/status` returned, plus
+After the PIN, it is the JSON from `appStatusJson()` in CatFace.ino, plus
 `v` and `auth`:
 
 ```json
@@ -86,7 +86,7 @@ One `key=value` per write:
 | `bye` | the phone is done; Orbit may disconnect |
 
 Everything but `pin` is ignored until the PIN was accepted on this
-connection. The PIN is the same as the website's (WEB_PIN).
+connection. The PIN is APP_PIN in CatFace.ino.
 
 When a phone stays connected for 1.5 s without the right PIN, Orbit shows the
 PIN big on its own screen ("Type this code in the app"), with a hint if the last

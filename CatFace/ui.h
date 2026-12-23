@@ -1,4 +1,4 @@
-// ui.h - Orbit's other screens: the swipe-down menu, Settings, Website (QR code),
+// ui.h - Orbit's other screens: the swipe-down menu, Settings,
 // Battery and the watch, plus text drawing. Same style as the cat: red, black
 // and white, tilted "cut-out" letters and cards.
 //
@@ -136,20 +136,6 @@ void iconGear(Pen<G>& p, float x, float y, float r, uint16_t c, uint16_t hole) {
   p.circle(x, y, r * 0.34f, hole);
 }
 
-template <class G>
-void iconQr(Pen<G>& p, float x, float y, float s, uint16_t c, uint16_t bg) {
-  const float m = s / 7;   // 7 x 7 grid
-  auto qrCell = [&](float gx, float gy, float n, uint16_t col) {
-    float x0 = x - s / 2 + gx * m, y0 = y - s / 2 + gy * m;
-    p.quad(x0, y0, x0 + n * m, y0, x0 + n * m, y0 + n * m, x0, y0 + n * m, col);
-  };
-  const int fx[3] = {0, 4, 0}, fy[3] = {0, 0, 4};
-  for (int i = 0; i < 3; i++) {
-    qrCell(fx[i], fy[i], 3, c); qrCell(fx[i] + 0.5f, fy[i] + 0.5f, 2, bg); qrCell(fx[i] + 1, fy[i] + 1, 1, c);
-  }
-  qrCell(4, 4, 1, c); qrCell(6, 4, 1, c); qrCell(5, 5, 1, c); qrCell(4, 6, 1, c); qrCell(6, 6, 1, c);
-}
-
 // Horizontal battery, level 0..1.
 template <class G>
 void iconBattery(Pen<G>& p, float x, float y, float w, float h, float level, uint16_t outline,
@@ -195,12 +181,14 @@ inline void sleepLabel(int i, char* out) {
   else snprintf(out, 12, "%d MIN", s / 60);
 }
 
-// Menu: three cards. Tap areas: see menuHit().
-constexpr float MENU_Y = 238, MENU_DX = 142, MENU_W = 122, MENU_H = 172;
-inline int menuHit(float x, float y) {   // 0 settings, 1 website, 2 battery, -1 none
-  if (fabsf(y - MENU_Y) > MENU_H / 2 + 12) return -1;
-  for (int i = 0; i < 3; i++)
-    if (fabsf(x - (CX + (i - 1) * MENU_DX)) < MENU_W / 2 + 8) return i;
+// Menu: two big cards side by side. Tap areas: see menuHit().
+constexpr int MENU_N = 2;
+constexpr float MENU_Y = 236, MENU_DX = 164, MENU_W = 144, MENU_H = 190;
+inline float menuX(int i) { return CX + (i - (MENU_N - 1) / 2.f) * MENU_DX; }
+inline int menuHit(float x, float y) {   // 0 settings, 1 battery, -1 none
+  if (fabsf(y - MENU_Y) > MENU_H / 2 + 14) return -1;
+  for (int i = 0; i < MENU_N; i++)
+    if (fabsf(x - menuX(i)) < MENU_W / 2 + 10) return i;
   return -1;
 }
 
@@ -208,23 +196,22 @@ template <class G>
 void drawMenu(Pen<G>& p, const Colors& k, const BatteryInfo& b, float appear, int pressed) {
   ransom(p, ANTON_MID, "MENU", CX, 44, k, 3);
   const float drop = (1 - appear) * -240;
-  const float ang[3] = {-0.07f, 0.04f, -0.05f};
-  const char* names[3] = {"Settings", "Website", "Battery"};
-  for (int i = 0; i < 3; i++) {
-    const float x = CX + (i - 1) * MENU_DX, y = MENU_Y + drop * (1 + i * 0.25f);
+  const float ang[MENU_N] = {-0.07f, 0.05f};
+  const char* names[MENU_N] = {"Settings", "Battery"};
+  for (int i = 0; i < MENU_N; i++) {
+    const float x = menuX(i), y = MENU_Y + (i ? 8 : -8) + drop * (1 + i * 0.25f);
     const bool hot = pressed == i;
     const uint16_t face = (i == 1) != hot ? k.white : k.red;
     const uint16_t ink = (i == 1) != hot ? k.bg : k.white;
     card(p, x + 7, y + 9, MENU_W, MENU_H, ang[i], k.darkRed);   // shadow
     card(p, x, y, MENU_W, MENU_H, ang[i], face);
-    if (i == 0) iconGear(p, x, y - 22, 34, ink, face);
-    if (i == 1) iconQr(p, x, y - 22, 64, ink, face);
-    if (i == 2) {
+    if (i == 0) iconGear(p, x, y - 26, 40, ink, face);
+    if (i == 1) {
       float lvl = b.percent < 0 ? 0 : b.percent / 100.f;
-      iconBattery(p, x - 3, y - 22, 68, 36, lvl, ink, b.percent >= 0 && b.percent <= 15 ? k.red : ink,
+      iconBattery(p, x - 4, y - 26, 80, 42, lvl, ink, b.percent >= 0 && b.percent <= 15 ? k.red : ink,
                   face);
     }
-    drawText(p, LABEL, names[i], x, y + 34, ink);
+    drawText(p, LABEL, names[i], x, y + 38, ink);
   }
   drawText(p, LABEL, "swipe up to go back", CX, 398, k.whisker);
 }
@@ -282,45 +269,6 @@ void drawSettings(Pen<G>& p, const Colors& k, const Settings& s, int pressed) {
   p.circle(kx, cy, h / 2 - 6, k.white);
   drawText(p, LABEL, s.hearing ? "ON" : "OFF", s.hearing ? CX - 22 : CX + 22, cy - 15,
            s.hearing ? k.white : k.whisker);
-}
-
-// Website page: QR code in a white box.
-struct QrView {
-  const uint8_t* qr = nullptr;   // orbitqr buffer, or nullptr
-  int size = 0;                  // modules per side
-  bool (*module)(const uint8_t*, int, int) = nullptr;
-  int step = 0;                  // 0 = join Wi-Fi, 1 = open the page
-  bool wifiOn = false;
-  int phones = 0;
-};
-
-template <class G>
-void drawWebsite(Pen<G>& p, const Colors& k, const QrView& q) {
-  ransom(p, ANTON_MID, "WEBSITE", CX, 36, k, 9, 5);
-  const float box = 214, top = 128;
-  card(p, CX + 8, top + box / 2 + 9, box, box, 0, k.darkRed);
-  p.quad(CX - box / 2, top, CX + box / 2, top, CX + box / 2, top + box, CX - box / 2, top + box,
-         k.white);
-  if (q.qr && q.size > 0) {
-    const float m = floorf((box - 20) / q.size);
-    const float x0 = CX - m * q.size / 2, y0 = top + box / 2 - m * q.size / 2;
-    // Only modules in this strip's rows (the face is upright here, rotation 0..3 still works).
-    for (int yy = 0; yy < q.size; yy++)
-      for (int xx = 0; xx < q.size; xx++)
-        if (q.module(q.qr, xx, yy)) {
-          float a = x0 + xx * m, b = y0 + yy * m;
-          p.quad(a, b, a + m, b, a + m, b + m, a, b + m, k.bg);
-        }
-  }
-  const char* line1 = q.step == 0 ? "1. Scan: join Orbit's Wi-Fi" : "2. Scan: open the page";
-  drawText(p, LABEL, line1, CX, top + box + 14, k.white);
-  drawText(p, LABEL, q.step == 0 ? "tap the code for step 2" : "tap the code for step 1", CX,
-           top + box + 44, k.whisker);
-  char st[40];
-  if (!q.wifiOn) snprintf(st, sizeof st, "Wi-Fi starting...");
-  else if (q.phones) snprintf(st, sizeof st, "Wi-Fi on, %d phone%s", q.phones, q.phones > 1 ? "s" : "");
-  else snprintf(st, sizeof st, "Wi-Fi on");
-  drawText(p, LABEL, st, CX, 94, q.wifiOn ? k.red : k.whisker);
 }
 
 template <class G>

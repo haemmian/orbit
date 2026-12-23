@@ -1,6 +1,6 @@
 // ble.h - Orbit's Bluetooth link to the phone app (protocol v1, see
 // protocol/BLE.md). Drop-in replacement for web.h: it uses the same three
-// hooks from CatFace.ino (webStatusJson, webSet, webSetTime), so the firmware
+// hooks from CatFace.ino (appStatusJson, webSet, appSetTime), so the firmware
 // only has to call ble::begin(), ble::loop(), ble::start() and ble::stop().
 //
 // Needs the NimBLE-Arduino library (2.x, Library Manager: "NimBLE-Arduino").
@@ -27,10 +27,10 @@
 #include "ams.h"     // songs from an iPhone itself (Apple Media Service)
 #include "photo.h"   // round, turning photos from the phone (PHOTO below)
 
-// Implemented in CatFace.ino (shared with the website)
-void webStatusJson(String& out);
-bool webSet(const String& key, int value);
-void webSetTime(int64_t unixSeconds, int offsetMinutes);
+// Implemented in CatFace.ino
+void appStatusJson(String& out);
+bool appSet(const String& key, int value);
+void appSetTime(int64_t unixSeconds, int offsetMinutes);
 // nullptr if a firmware update may start now, else why not ("battery")
 const char* otaBlocker();
 
@@ -208,7 +208,7 @@ void refreshStatus() {
     otaJson(full);
     full += "}";
   } else {
-    webStatusJson(j);                     // {"percent":..,...}
+    appStatusJson(j);                     // {"percent":..,...}
     full = "{\"v\":1,\"auth\":1," + j.substring(1, j.length() - 1);
     otaJson(full);
     photoJson(full);
@@ -267,7 +267,7 @@ void runCommand(const Cmd& cmd) {
     int comma = val.indexOf(',');
     int64_t t = atoll(val.c_str());
     int offset = comma < 0 ? 0 : val.substring(comma + 1).toInt();
-    if (t >= 1700000000LL) webSetTime(t, offset);
+    if (t >= 1700000000LL) appSetTime(t, offset);
   } else if (key == "ota") {
     // ota=begin,<size>,<md5> | ota=end | ota=cancel
     if (val.startsWith("begin,")) {
@@ -287,7 +287,7 @@ void runCommand(const Cmd& cmd) {
     server->disconnect(cmd.handle);
     return;
   } else {
-    webSet(key, val.toInt());
+    appSet(key, val.toInt());
   }
   notifyAll();
 }

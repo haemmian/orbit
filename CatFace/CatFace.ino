@@ -11,7 +11,7 @@
 //   - Low battery: tired eyes and a pulsing battery on the forehead.
 //
 // Swipes (from the cat):
-//   down  -> menu with three blocks: Settings, Website, Battery (tap one)
+//   down  -> menu with two blocks: Settings, Battery (tap one)
 //   left  -> watch (swipe right to come back)
 //   right -> music, while the phone plays something (swipe left to come back)
 //   up    -> photo, once the app sent one (swipe down to come back)
@@ -22,8 +22,8 @@
 // Photo: pick a picture in the app, choose the round part to show, and Orbit
 // shows it turning slowly like a record (or staying upright, or still). A new
 // photo comes up by itself; the screen still goes dark at the usual time.
-// Website: Orbit opens its own Wi-Fi; scan the QR code on the Website page with a
-// phone, enter the PIN and change the settings or see the battery there.
+// Phone app: connects over Bluetooth; Orbit shows the PIN on its screen the first
+// time. The app changes the settings, sets the clock and sends photos and music.
 //
 // Board: Waveshare ESP32-S3-Touch-AMOLED-1.75. Same Arduino setup as WaterPuck
 // (esp32 core 3.3.13, "GFX Library for Arduino" 1.6.x), plus the library
@@ -37,11 +37,9 @@
 #include "ui.h"
 #include "audio.h"
 #include "board.h"
-#include "web.h"
 #include "version.h"  // firmware version (raise ORBIT_FW_BUILD for each new release)
 #include "ota.h"      // wireless updates from the phone app
 #include "ble.h"      // Bluetooth link to the phone app (protocol/BLE.md), music.h, ams.h
-#include "orbitqr.h"
 #include "driver/gpio.h"
 
 // ---- Board pins (Waveshare 1.75 pin_config.h)
@@ -57,12 +55,12 @@ constexpr int PIN_TP_INT = 11, PIN_TP_RST = 40;
 constexpr int FACE_ROTATION = 0;
 
 // Brightness, sleep timer and hearing are set on Orbit (Settings) or on the
-// website, and saved; these are only the defaults. See cat::Settings in ui.h.
+// app, and saved; these are only the defaults. See cat::Settings in ui.h.
 constexpr uint8_t ASLEEP_BRIGHTNESS = 45;
 constexpr uint32_t HAPPY_AFTER_S = 45;   // picked up after being still this long -> happy
 constexpr int LOW_BATTERY_PERCENT = 15;  // at or below this (and not plugged in): tired cat
 constexpr uint32_t MENU_TIMEOUT_S = 30;  // menu pages go back to the cat after this
-const char* WEB_PIN = "1020";            // PIN for the website
+const char* APP_PIN = "1020";            // PIN the phone app asks for once
 // Music screen: dark this long after the song started or the last touch there.
 constexpr uint32_t MUSIC_SHOW_S = 60;
 // After waking up, the music screen waits this long for the phone to come
@@ -85,11 +83,9 @@ constexpr uint32_t LIFT_HOLD_MS = 600;
 constexpr float LIFT_UPRIGHT = 0.35f;    // in-plane gravity towards the chin, in g
 constexpr float CALM_G = 0.08f;          // jolts below this count as "held still"
 
-// Power: CPU clock, frame time while awake / while the cat sleeps, and how long
-// Orbit's Wi-Fi stays on after leaving the Website page with no phone connected.
+// Power: CPU clock, frame time while awake / while the cat sleeps.
 constexpr uint32_t CPU_MHZ = 160;
 constexpr uint32_t FRAME_MS = 33, ASLEEP_FRAME_MS = 250;   // the sleeping cat only needs ~4 fps
-constexpr uint32_t WIFI_AFTER_PAGE_MS = 60000;
 // Screen off: the chip sleeps and checks for a pick-up this often; a touch wakes
 // it at once through the touch chip's interrupt pin. Lower clock while off.
 constexpr uint32_t OFF_CHECK_MS = 200;
@@ -117,11 +113,10 @@ constexpr int OTA_MIN_BATTERY = 30;     // % needed for a wireless update (unles
 cat::Colors colors;
 Preferences prefs;
 cat::Settings settings;
-String wifiPass;
 cat::BatteryInfo battery;
 uint32_t batteryReadMs = 0;
 
-enum class Screen { Face, Watch, Menu, Settings, Website, Battery, PhoneCode, Updating, Music, Photo };
+enum class Screen { Face, Watch, Menu, Settings, Battery, PhoneCode, Updating, Music, Photo };
 Screen screen = Screen::Face;
 uint32_t screenSinceMs = 0, lastTouchUiMs = 0;
 uint32_t musicShownMs = 0;           // music screen: when it last came up or was touched
@@ -129,9 +124,6 @@ bool musicWhenDark = false;          // a song was playing when the screen went 
 bool musicDirty = true;              // the music screen needs drawing
 int pressed = -1;                    // highlighted button while a finger is on it
 uint32_t pressedUntil = 0;
-int qrStep = 0;
-static uint8_t qrBuf[orbitqr_BUFFER_LEN_FOR_VERSION(10)];
-int qrForStep = -1;
 
 // ---- State ------------------------------------------------------------------
 float gx = 0, gy = 1, lastGx = 0, lastGy = 1;   // gravity on the screen, smoothed
@@ -157,7 +149,7 @@ enum { AWAKE, OFF } power = AWAKE;
 
 static bool before(uint32_t now, uint32_t until) { return (int32_t)(until - now) > 0; }
 // Seconds since the last touch, pick-up or setting change. lastActiveMs can be a few ms
-// AFTER the loop's `now` (the app or website sets it with millis()), so never let the
+// AFTER the loop's `now` (the app sets it with millis()), so never let the
 // difference go negative: as unsigned it would read as ~50 days and switch the screen off.
 static uint32_t idleS(uint32_t now) { return (int32_t)(now - lastActiveMs) > 0 ? (now - lastActiveMs) / 1000 : 0; }
 static float frand(float a, float b) { return a + (b - a) * (esp_random() / 4294967295.0f); }
@@ -195,13 +187,7 @@ void loadSettings() {
     if (settings.sleep == 2) { settings.sleep = 1; prefs.putInt("slp", 1); }
     prefs.putInt("ver", 2);
   }
-  wifiPass = prefs.getString("wpass", "");
-  if (wifiPass.length() < 8) {   // made once per Orbit, shown only inside the QR code
-    const char* abc = "abcdefghjkmnpqrstuvwxyz23456789";
-    wifiPass = "";
-    for (int i = 0; i < 10; i++) wifiPass += abc[esp_random() % 31];
-    prefs.putString("wpass", wifiPass);
-  }
+  prefs.remove("wpass");   // old website's Wi-Fi password, no longer used
 }
 void saveSettings() {
   prefs.putInt("bri", settings.brightness);
@@ -209,7 +195,7 @@ void saveSettings() {
   prefs.putBool("hear", settings.hearing);
 }
 
-void drawFrame(const cat::FaceState& s, const cat::WatchView& w, const cat::QrView& q,
+void drawFrame(const cat::FaceState& s, const cat::WatchView& w,
                const cat::MusicView& m, float slashT, const cat::PhotoView& ph = cat::PhotoView()) {
   cat::Strip strip{stripBuf};
   const float t = millis() / 1000.0f;
@@ -226,7 +212,6 @@ void drawFrame(const cat::FaceState& s, const cat::WatchView& w, const cat::QrVi
       case Screen::Watch: cat::drawWatch(pen, colors, w); break;
       case Screen::Menu: cat::drawMenu(pen, colors, battery, appear, pressed); break;
       case Screen::Settings: cat::drawSettings(pen, colors, settings, pressed); break;
-      case Screen::Website: cat::drawWebsite(pen, colors, q); break;
       case Screen::Battery: cat::drawBattery(pen, colors, battery, t); break;
       case Screen::Music: cat::drawMusic(pen, colors, m); break;
       case Screen::Photo: cat::drawPhoto(pen, colors, ph); break;
@@ -235,7 +220,7 @@ void drawFrame(const cat::FaceState& s, const cat::WatchView& w, const cat::QrVi
         break;
       case Screen::PhoneCode: {
         const char* e = ble::codeError();
-        cat::drawPhoneCode(pen, colors, WEB_PIN, e && !strcmp(e, "pin"), e && !strcmp(e, "wait"));
+        cat::drawPhoneCode(pen, colors, APP_PIN, e && !strcmp(e, "pin"), e && !strcmp(e, "wait"));
         break;
       }
     }
@@ -266,13 +251,12 @@ void goTo(Screen sc, uint32_t now) {
   screenSinceMs = now;
   slashStartMs = now;
   pressed = -1;
-  if (sc == Screen::Website) web::start(WEB_PIN, wifiPass);
   if (sc == Screen::Music) { musicShownMs = now; musicDirty = true; }
   Serial.printf("screen %d\n", (int)sc);
 }
 
-// ---- Website hooks (called from web.h) ---------------------------------------
-void webStatusJson(String& out) {
+// ---- Phone app hooks (called from ble.h) -------------------------------------
+void appStatusJson(String& out) {
   board::Time t = board::readTime();
   char tm[40] = "";
   if (t.valid) snprintf(tm, sizeof tm, "%02d:%02d, %d.%d.%d", t.hour, t.minute, t.day, t.month, t.year);
@@ -284,7 +268,7 @@ void webStatusJson(String& out) {
            settings.sleep, settings.hearing, tm, (int)mood, battery.fullInMin);
   out = buf;
 }
-bool webSet(const String& key, int v) {
+bool appSet(const String& key, int v) {
   if (key == "brightness") settings.brightness = constrain(v, 0, 4);
   else if (key == "sleep") settings.sleep = constrain(v, 0, 5);
   else if (key == "hearing") settings.hearing = v != 0;
@@ -310,7 +294,7 @@ bool webSet(const String& key, int v) {
   lastActiveMs = millis();
   return true;
 }
-void webSetTime(int64_t unixSeconds, int offsetMinutes) { board::setTime(unixSeconds, offsetMinutes); }
+void appSetTime(int64_t unixSeconds, int offsetMinutes) { board::setTime(unixSeconds, offsetMinutes); }
 
 // A wireless update needs enough battery to finish (writing flash ~1 min).
 const char* otaBlocker() {
@@ -393,8 +377,7 @@ void onTap(float x, float y, uint32_t now) {
     case Screen::Menu:
       hit = cat::menuHit(x, y);
       if (hit == 0) goTo(Screen::Settings, now);
-      if (hit == 1) goTo(Screen::Website, now);
-      if (hit == 2) goTo(Screen::Battery, now);
+      if (hit == 1) goTo(Screen::Battery, now);
       break;
     case Screen::Settings:
       hit = cat::settingsHit(x, y);
@@ -404,9 +387,6 @@ void onTap(float x, float y, uint32_t now) {
       if (hit == 3) settings.sleep = min(5, settings.sleep + 1);
       if (hit == 4) settings.hearing = !settings.hearing;
       if (hit >= 0) { saveSettings(); gfx->setBrightness(brightness()); }
-      break;
-    case Screen::Website:
-      if (fabsf(x - cat::CX) < 110 && y > 120 && y < 350) qrStep ^= 1;
       break;
     case Screen::Music:
       hit = cat::musicHit(x, y);
@@ -517,15 +497,13 @@ void setup() {
 
   music::begin();
   photo::begin(prefs.getUInt("phok", 0), (uint8_t)prefs.getInt("spin", cat::SPIN_SLOW));
-  ble::begin(WEB_PIN);   // same PIN as the website
+  ble::begin(APP_PIN);
   ble::start();
 
   lastUs = micros();
   lastActiveMs = millis();
   nextBlinkMs = millis() + 2000;
 }
-
-static bool qrModule(const uint8_t* q, int x, int y) { return orbitqr_getModule(q, x, y); }
 
 // Time to 100 %: how fast the % climbed over the last few points while charging.
 // The first estimate shows after the % has gone up twice (a few minutes). The last
@@ -558,7 +536,6 @@ void loop() {
   lastUs = nowUs;
   uint32_t now = millis();
 
-  web::loop();
   ota::loop(displayOk && ble::server);   // write firmware bytes, confirm a new version
   ble::loop();
 
@@ -573,7 +550,7 @@ void loop() {
     static uint32_t drawnAt = 0;
     if (now - drawnAt > 400) {   // a few frames a second is plenty; the rest goes to Bluetooth
       drawnAt = now;
-      drawFrame(cat::FaceState(), cat::WatchView(), cat::QrView(), cat::MusicView(), -1);
+      drawFrame(cat::FaceState(), cat::WatchView(), cat::MusicView(), -1);
     }
     delay(2);
     return;
@@ -616,11 +593,6 @@ void loop() {
     estimateFull(now);
   }
 
-  // ---- Wi-Fi: off a minute after leaving the Website page, unless a phone is on it.
-  if (web::on && screen != Screen::Website && web::phones() == 0 &&
-      now - screenSinceMs > WIFI_AFTER_PAGE_MS)
-    web::stop();
-
   // ---- Power: screen off after a long rest, check 10x a second for touch or a pick-up.
   // The music screen goes dark a minute after the song came up or the last touch.
   uint32_t still = idleS(now);
@@ -635,14 +607,13 @@ void loop() {
     gfx->displayOff();         // panel sleep mode: a black AMOLED still draws power, this doesn't
     imu.lowPower(true);
     audio::sleep();            // microphone (and speaker) chips off
-    if (web::phones() == 0) web::stop();
     ble::stop();   // the app reconnects by itself when Orbit wakes up
     setCpuFrequencyMhz(OFF_CPU_MHZ);
   }
   if (power == OFF) {
     // On battery, sleep the chip between checks. On USB, stay awake so the USB
     // port (uploads, serial) keeps working.
-    if (!battery.usb && !web::on) {
+    if (!battery.usb) {
       Serial.flush();
       esp_sleep_enable_timer_wakeup(OFF_CHECK_MS * 1000);
       // Touch wakes the chip right away (the touch chip pulls its INT pin low).
@@ -785,23 +756,6 @@ void loop() {
     w.lookX = lookX; w.lookY = lookY; w.lid = mood == Mood::Asleep ? 0.9f : lid * 0.8f;
   }
 
-  // ---- Website QR code
-  cat::QrView q;
-  if (screen == Screen::Website) {
-    if (qrForStep != qrStep) {
-      static uint8_t tmp[orbitqr_BUFFER_LEN_FOR_VERSION(10)];
-      String text = qrStep == 0 ? "WIFI:T:WPA;S:" + String(web::SSID) + ";P:" + wifiPass + ";;"
-                                : String("http://orbit.cat/");
-      if (!orbitqr_encodeText(text.c_str(), tmp, qrBuf, orbitqr_Ecc_MEDIUM, 1, 10,
-                              orbitqr_Mask_AUTO, true))
-        qrBuf[0] = 0;
-      qrForStep = qrStep;
-    }
-    q.qr = qrBuf; q.size = qrBuf[0] ? orbitqr_getSize(qrBuf) : 0; q.module = qrModule;
-    q.step = qrStep; q.wifiOn = web::on; q.phones = web::phones();
-    if (!web::on) web::start(WEB_PIN, wifiPass);
-  }
-
   // ---- Music screen
   cat::MusicView mv;
   bool draw = true;
@@ -831,7 +785,7 @@ void loop() {
     if (draw) drawnMs = now;
   }
 
-  if (draw) drawFrame(s, w, q, mv, slashT, pv);
+  if (draw) drawFrame(s, w, mv, slashT, pv);
 
   // Frame cap: about 30 fps awake, 10 fps while the cat sleeps. The rest of the
   // time the CPU idles instead of drawing frames nobody can tell apart.

@@ -1,5 +1,5 @@
 // preview_cat.cpp - renders the cat face and every other screen on a PC (no board needed).
-// g++ -O2 -I.. preview_cat.cpp ../orbitqr.c -o preview_cat && ./preview_cat   -> writes *.ppm
+// g++ -O2 -I.. preview_cat.cpp -o preview_cat && ./preview_cat   -> writes *.ppm
 #include <cstdio>
 #include <cstring>
 #include <algorithm>
@@ -7,7 +7,6 @@
 using std::max;   // ui.h uses Arduino's max()
 #include "../face.h"
 #include "../ui.h"
-#include "../orbitqr.h"
 #include "../music_ui.h"
 #include "../photo_ui.h"
 
@@ -41,7 +40,6 @@ static void render(const char* name, const std::function<void(Pen<Strip>&)>& dra
   fclose(f);
 }
 
-static bool qrModule(const uint8_t* q, int x, int y) { return orbitqr_getModule(q, x, y); }
 
 int main() {
   Colors k;
@@ -71,16 +69,9 @@ int main() {
   BatteryInfo lo; lo.percent = 9; lo.millivolts = 3512;
   render("battery_low", [&](Pen<Strip>& p) { drawBattery(p, k, lo, 0.2f); });
 
-  static uint8_t qr[orbitqr_BUFFER_LEN_MAX], tmp[orbitqr_BUFFER_LEN_MAX];
-  orbitqr_encodeText("WIFI:T:WPA;S:Orbit-Cat;P:k7m2x9qa;;", tmp, qr, orbitqr_Ecc_MEDIUM, 1, 10,
-                     orbitqr_Mask_AUTO, true);
-  QrView q; q.qr = qr; q.size = orbitqr_getSize(qr); q.module = qrModule; q.wifiOn = true; q.phones = 1;
-  render("website", [&](Pen<Strip>& p) { drawWebsite(p, k, q); });
-
   WatchView w; w.valid = true; w.hour = 12; w.minute = 34; w.second = 20; w.weekday = 2; w.day = 22; w.month = 12;
   w.lookX = 0.3f; w.lookY = 0.5f;
   render("watch", [&](Pen<Strip>& p) { drawWatch(p, k, w); });
-  printf("QR size %d\n", q.size);
   render("phone_code", [&](Pen<Strip>& p) { drawPhoneCode(p, k, "1020", false, false); });
   render("phone_code_wrong", [&](Pen<Strip>& p) { drawPhoneCode(p, k, "1020", true, false); });
   { WatchView w; render("watch_unset", [&](Pen<Strip>& p) { drawWatch(p, k, w); }); }

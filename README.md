@@ -10,7 +10,7 @@ Arduino sketches for Orbit, a Waveshare ESP32-S3-Touch-AMOLED-1.75 (466x466 roun
 
 ![CatFace preview](cat_preview.png)
 
-![Menu, settings, website, battery and watch](screens_preview.png)
+![Menu, settings, battery and watch](screens_preview.png)
 
 ## Setup
 

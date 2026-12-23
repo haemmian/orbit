@@ -38,7 +38,7 @@ bool advertising = false;
 
 // ---- per-connection state (Bluetooth task and main loop) --------------------
 portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
-struct Link { uint16_t handle = 0xffff; bool authed = false; const char* err = nullptr; };
+struct Link { uint16_t handle = 0xffff; bool authed = false; const char* err = nullptr; uint32_t since = 0; };
 Link links[MAX_LINKS];
 char statusJson[256] = "{}";   // last authorised status, built on the main loop
 
@@ -48,6 +48,7 @@ Cmd queue[8];
 volatile uint8_t qHead = 0, qTail = 0;
 
 int wrongTries = 0;
+volatile bool unlockedFlag = false;   // a phone just typed the right code
 uint32_t lockUntil = 0, lastNotifyMs = 0;
 
 Link* findLink(uint16_t h) {
@@ -71,7 +72,7 @@ void statusFor(const Link* l, String& out) {
 class ServerCb : public NimBLEServerCallbacks {
   void onConnect(NimBLEServer* s, NimBLEConnInfo& info) override {
     portENTER_CRITICAL(&mux);
-    for (auto& l : links) if (l.handle == 0xffff) { l = Link(); l.handle = info.getConnHandle(); break; }
+    for (auto& l : links) if (l.handle == 0xffff) { l = Link(); l.handle = info.getConnHandle(); l.since = millis(); break; }
     portEXIT_CRITICAL(&mux);
     // Relaxed connection interval (30-60 ms): plenty for settings, low power
     s->updateConnParams(info.getConnHandle(), 24, 48, 0, 400);
@@ -154,7 +155,7 @@ void runCommand(const Cmd& cmd) {
     else if (val != pin) {
       err = "pin";
       if (++wrongTries >= 5) { wrongTries = 0; lockUntil = millis() + 30000; err = "wait"; }
-    } else { ok = true; wrongTries = 0; }
+    } else { ok = true; wrongTries = 0; unlockedFlag = true; }
     portENTER_CRITICAL(&mux);
     if ((l = findLink(cmd.handle))) { l->authed = ok; l->err = err; }
     portEXIT_CRITICAL(&mux);
@@ -220,6 +221,35 @@ void stop() {
 }
 
 int phones() { return server ? server->getConnectedCount() : 0; }
+
+// A phone has been connected for a moment but has not typed the code yet. Orbit
+// then shows the code on its screen, so nobody has to look it up. (An app that
+// already knows the code sends it at once, so the code never flashes up then.)
+bool waitingForCode(uint32_t afterMs = 1500) {
+  bool w = false;
+  uint32_t now = millis();
+  portENTER_CRITICAL(&mux);
+  for (auto& l : links)
+    if (l.handle != 0xffff && !l.authed && now - l.since > afterMs) w = true;
+  portEXIT_CRITICAL(&mux);
+  return w;
+}
+
+// Why the waiting phone is not in yet: nullptr, "pin" (wrong code) or "wait".
+const char* codeError() {
+  const char* e = nullptr;
+  portENTER_CRITICAL(&mux);
+  for (auto& l : links) if (l.handle != 0xffff && !l.authed && l.err) e = l.err;
+  portEXIT_CRITICAL(&mux);
+  return e;
+}
+
+// True once after a phone typed the right code.
+bool takeUnlocked() {
+  bool u = unlockedFlag;
+  unlockedFlag = false;
+  return u;
+}
 
 // Every loop() pass.
 void loop() {

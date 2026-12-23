@@ -94,7 +94,7 @@ String wifiPass;
 cat::BatteryInfo battery;
 uint32_t batteryReadMs = 0;
 
-enum class Screen { Face, Watch, Menu, Settings, Website, Battery };
+enum class Screen { Face, Watch, Menu, Settings, Website, Battery, PhoneCode };
 Screen screen = Screen::Face;
 uint32_t screenSinceMs = 0, lastTouchUiMs = 0;
 int pressed = -1;                    // highlighted button while a finger is on it
@@ -187,6 +187,11 @@ void drawFrame(const cat::FaceState& s, const cat::WatchView& w, const cat::QrVi
       case Screen::Settings: cat::drawSettings(pen, colors, settings, pressed); break;
       case Screen::Website: cat::drawWebsite(pen, colors, q); break;
       case Screen::Battery: cat::drawBattery(pen, colors, battery, t); break;
+      case Screen::PhoneCode: {
+        const char* e = ble::codeError();
+        cat::drawPhoneCode(pen, colors, WEB_PIN, e && !strcmp(e, "pin"), e && !strcmp(e, "wait"));
+        break;
+      }
     }
     if (screen != Screen::Face) cat::slash(pen, slashT, colors);
     gfx->draw16bitRGBBitmap(0, y, stripBuf, cat::N, rows);
@@ -291,6 +296,7 @@ void onSwipe(char dir, uint32_t now) {   // 'L' 'R' 'U' 'D' = direction the fing
     case Screen::Menu:
       if (dir == 'U') goTo(Screen::Face, now);
       break;
+    case Screen::PhoneCode: break;   // stays until the phone is in or gone
     default:
       if (dir == 'U') goTo(Screen::Menu, now);
       break;
@@ -498,10 +504,24 @@ void loop() {
   }
 
   // Menu pages fall back to the cat when nobody touches them.
-  if (screen != Screen::Face && screen != Screen::Watch &&
+  if (screen != Screen::Face && screen != Screen::Watch && screen != Screen::PhoneCode &&
       now - lastTouchUiMs > MENU_TIMEOUT_S * 1000 && now - screenSinceMs > MENU_TIMEOUT_S * 1000)
     goTo(Screen::Face, now);
   if (pressed >= 0 && (int32_t)(now - pressedUntil) > 0 && !touching) pressed = -1;
+
+  // ---- A phone wants to connect: show the code to type, then a happy cat.
+  // A phone waiting for the code also keeps Orbit awake meanwhile.
+  if (ble::waitingForCode()) {
+    if (screen != Screen::PhoneCode || now - screenSinceMs < 120000) lastActiveMs = now;   // not forever
+    if (screen != Screen::PhoneCode) goTo(Screen::PhoneCode, now);
+  } else if (screen == Screen::PhoneCode) {
+    goTo(Screen::Face, now);
+  }
+  if (ble::takeUnlocked()) {
+    happyUntil = now + 2600;
+    audio::chirp();
+    lastActiveMs = now;
+  }
 
   // ---- Pick the mood (most important first)
   const bool lowBattery = battery.percent >= 0 && battery.percent <= LOW_BATTERY_PERCENT && !battery.usb;

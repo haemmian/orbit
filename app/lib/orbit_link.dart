@@ -31,6 +31,7 @@ class OrbitLink extends ChangeNotifier {
   Timer? _scanTimer, _retryTimer;
   String? _savedId, _savedPin;
   bool _userDisconnected = false;
+  bool _clockSent = false; // the clock is set once per connection, by itself
 
   static const _kDevice = 'orbit.device';
   static const _kPin = 'orbit.pin';
@@ -41,7 +42,10 @@ class OrbitLink extends ChangeNotifier {
     _savedPin = prefs.getString(_kPin);
 
     _availSub = UniversalBle.availabilityStream.listen(_onAvailability);
-    _onAvailability(await UniversalBle.getBluetoothAvailabilityState());
+    final a = await UniversalBle.getBluetoothAvailabilityState();
+    _onAvailability(a);
+    // Start looking right away, so nobody has to press a button.
+    if (a == AvailabilityState.poweredOn) findOrbit();
   }
 
   bool get hasSavedOrbit => _savedId != null;
@@ -49,8 +53,9 @@ class OrbitLink extends ChangeNotifier {
   void _onAvailability(AvailabilityState a) {
     if (a == AvailabilityState.poweredOn) {
       if (state == LinkState.bluetoothOff) {
+        message = null;
         _set(LinkState.idle);
-        if (_savedId != null) findOrbit();
+        findOrbit();
       }
     } else if (a == AvailabilityState.poweredOff ||
         a == AvailabilityState.unauthorized ||
@@ -87,7 +92,8 @@ class OrbitLink extends ChangeNotifier {
         found.add(d);
         notifyListeners();
       }
-      if (d.deviceId == _savedId) connect(d);
+      // The Orbit used last time, or (first time) the first Orbit that shows up.
+      if (d.deviceId == _savedId || _savedId == null) connect(d);
     });
     try {
       await UniversalBle.startScan(
@@ -104,9 +110,10 @@ class OrbitLink extends ChangeNotifier {
       if (state != LinkState.scanning) return;
       await _stopScan();
       message = found.isEmpty
-          ? 'No Orbit found. Wake Orbit up (touch it or pick it up) and try again.'
+          ? 'No Orbit found yet. Touch Orbit\'s screen so it wakes up, then tap Find Orbit.'
           : null;
       _set(LinkState.idle);
+      _scheduleRetry();
     });
   }
 
@@ -128,6 +135,7 @@ class OrbitLink extends ChangeNotifier {
     await _stopScan();
     _retryTimer?.cancel();
     _device = d;
+    _clockSent = false;
     _set(LinkState.connecting);
     try {
       _connSub?.cancel();
@@ -152,6 +160,7 @@ class OrbitLink extends ChangeNotifier {
       await prefs.setString(_kDevice, d.deviceId);
 
       _set(LinkState.needPin);
+      // Without a saved code, Orbit shows the code on its own screen now.
       if (_savedPin != null) {
         await _write(Cmd.pin(_savedPin!));
       } else {
@@ -238,12 +247,16 @@ class OrbitLink extends ChangeNotifier {
     if (status.authed) {
       message = null;
       if (state != LinkState.ready) _set(LinkState.ready);
+      if (!_clockSent) {
+        _clockSent = true;
+        setClock(); // Orbit's watch is always right, nobody has to think about it
+      }
     } else {
       if (status.error == 'pin') {
-        message = 'Wrong PIN.';
+        message = 'That code was not right. Look at Orbit\'s screen and try again.';
         _forgetPin();
       } else if (status.error == 'wait') {
-        message = 'Too many tries. Wait 30 seconds.';
+        message = 'Too many tries. Wait 30 seconds, then try again.';
       }
       _set(LinkState.needPin);
     }

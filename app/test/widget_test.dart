@@ -27,6 +27,13 @@ void main() {
     expect(OrbitStatus.fromJson({'auth': 1, 'charging': 1, 'fullin': -1}).fullInLabel, isNull);
   });
 
+  test('plain words for people', () {
+    final s = OrbitStatus.fromJson({'auth': 1, 'percent': 9, 'usb': 0, 'mood': 3});
+    expect(s.moodSentence, contains('happy'));
+    expect(s.lowBattery, true);
+    expect(OrbitStatus.fromJson({'auth': 1, 'percent': 9, 'usb': 1}).lowBattery, false);
+  });
+
   test('builds commands', () {
     expect(Cmd.pin('1020'), 'pin=1020');
     expect(Cmd.hearing(true), 'hearing=1');

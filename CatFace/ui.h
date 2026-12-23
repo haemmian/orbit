@@ -354,10 +354,6 @@ void drawBattery(Pen<G>& p, const Colors& k, const BatteryInfo& b, float time) {
     else { snprintf(line, sizeof line, "Full in %d h %d min", b.fullInMin / 60, b.fullInMin % 60); st = line; }
   }
   drawText(p, LABEL, st, CX, 372, low ? k.red : k.white);
-  if (b.millivolts > 0) {
-    snprintf(buf, sizeof buf, "%d.%02d V", b.millivolts / 1000, (b.millivolts % 1000) / 10);
-    drawText(p, LABEL, buf, CX, 404, k.whisker);
-  }
 }
 
 // Watch: big cut-out time over a red slash, little cat eyes on top.
@@ -426,7 +422,7 @@ void drawWatch(Pen<G>& p, const Colors& k, const WatchView& w) {
   else
     strcpy(date, "SET ME");
   ransom(p, ANTON_MID, date, CX, 336, k, 11 + w.day, 4);
-  if (!w.valid) drawText(p, LABEL, "set the time on the website", CX, 410, k.whisker);
+  if (!w.valid) drawText(p, LABEL, "open the Orbit app", CX, 398, k.whisker);
 
   // Little cat eyes peeking over the time
   for (int side = -1; side <= 1; side += 2) {
@@ -440,6 +436,22 @@ void drawWatch(Pen<G>& p, const Colors& k, const WatchView& w) {
       p.quad(ex - 28, ey - 30, ex + 28, ey - 30, ex + 28, ly, ex - 28, ly, k.bg);
     }
   }
+}
+
+// A phone wants to connect: show the code to type in the app, big.
+// wrong = the last code typed was wrong; wait = too many tries, wait a bit.
+template <class G>
+void drawPhoneCode(Pen<G>& p, const Colors& k, const char* code, bool wrong, bool wait) {
+  ransom(p, ANTON_MID, "PHONE", CX, 40, k, 21, 5);
+  drawText(p, LABEL, "Type this code in the app:", CX, 128, k.white);
+  card(p, CX + 8, 252, 330, 140, -0.06f, k.darkRed);
+  card(p, CX, 244, 330, 140, -0.06f, k.white);
+  const float y = 244 - ANTON_BIG.lineHeight / 2.f + 4;
+  drawText(p, ANTON_BIG, code, CX, y, k.bg);
+  const char* hint = wait  ? "Too many tries. Wait a moment."
+                     : wrong ? "Not quite. Try again!"
+                             : "Then you are friends!";
+  drawText(p, LABEL, hint, CX, 352, wrong || wait ? k.red : k.whisker);
 }
 
 // Low-battery badge on the cat's forehead, pulsing.

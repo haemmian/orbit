@@ -72,8 +72,8 @@ class ConnectView extends StatelessWidget {
       LinkState.bluetoothOff => link.message ?? 'Bluetooth is off.',
       _ => link.message ??
           (link.hasSavedOrbit
-              ? 'Wake Orbit up (touch it or pick it up), then tap below.'
-              : 'Wake Orbit up and keep it close to the phone.'),
+              ? 'Touch Orbit\'s screen so the cat wakes up. The app finds it by itself.'
+              : 'Touch Orbit\'s screen so the cat wakes up, and hold it next to the phone.'),
     };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -94,7 +94,7 @@ class ConnectView extends StatelessWidget {
             ],
           ),
         ),
-        if (link.found.isNotEmpty && link.state != LinkState.connecting)
+        if (link.found.length > 1 && link.state != LinkState.connecting)
           SlantCard(
             title: 'NEARBY',
             light: true,
@@ -104,16 +104,24 @@ class ConnectView extends StatelessWidget {
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.pets, color: red),
                   title: Text(d.name ?? orbitName, style: const TextStyle(color: ink, fontWeight: FontWeight.w800)),
-                  subtitle: Text(d.rssi != null ? 'Signal ${d.rssi} dBm' : d.deviceId,
-                      style: const TextStyle(color: Colors.black54)),
+                  subtitle: Text(_closeness(d.rssi), style: const TextStyle(color: Colors.black54)),
                   trailing: const Icon(Icons.chevron_right, color: ink),
                   onTap: () => link.connect(d),
                 ),
             ]),
           ),
+        const HowToCard(),
       ],
     );
   }
+}
+
+/// "Right next to you" etc. instead of dBm numbers.
+String _closeness(int? rssi) {
+  if (rssi == null) return 'Nearby';
+  if (rssi > -60) return 'Right next to you';
+  if (rssi > -80) return 'Close by';
+  return 'Further away';
 }
 
 // ---- PIN ----------------------------------------------------------------------
@@ -139,32 +147,38 @@ class _PinViewState extends State<PinView> {
     if (_pin.text.isNotEmpty) widget.link.sendPin(_pin.text);
   }
 
+  void _changed(String v) {
+    if (v.length == 4) _open(); // no need to press a button
+  }
+
   @override
   Widget build(BuildContext context) {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       SlantCard(
-        title: 'PIN',
+        title: 'SAY HELLO',
         light: true,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Enter the PIN shown in Orbit\'s Settings.'),
+          const Text('Orbit now shows a code on its screen. Type it here. You only do this once.'),
           const SizedBox(height: 10),
           TextField(
             controller: _pin,
             autofocus: true,
-            obscureText: true,
             keyboardType: TextInputType.number,
             inputFormatters: [FilteringTextInputFormatter.digitsOnly],
             textAlign: TextAlign.center,
             style: const TextStyle(color: ink, fontSize: 30, letterSpacing: 12),
             decoration: const InputDecoration(
+              counterText: '',
               filled: true,
               fillColor: Colors.white,
               border: OutlineInputBorder(borderRadius: BorderRadius.zero),
             ),
+            maxLength: 4,
+            onChanged: _changed,
             onSubmitted: (_) => _open(),
           ),
           const SizedBox(height: 14),
-          BigButton('OPEN', redButton: true, onPressed: _open),
+          BigButton('GO', redButton: true, onPressed: _open),
           if (widget.link.message != null) ...[
             const SizedBox(height: 10),
             Text(widget.link.message!, style: const TextStyle(color: red, fontWeight: FontWeight.w700)),
@@ -187,6 +201,17 @@ class Dashboard extends StatelessWidget {
     final s = link.status;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       SlantCard(
+        title: 'YOUR CAT',
+        light: true,
+        child: Text(s.moodSentence, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17)),
+      ),
+      if (s.lowBattery)
+        const SlantCard(
+          title: 'HUNGRY',
+          child: Text('The battery is almost empty. Plug Orbit into a USB-C charger for a while.',
+              style: TextStyle(fontWeight: FontWeight.w800)),
+        ),
+      SlantCard(
         title: 'BATTERY',
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -197,23 +222,21 @@ class Dashboard extends StatelessWidget {
             Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
               Text(s.powerLabel, style: const TextStyle(fontWeight: FontWeight.w800)),
               if (s.fullInLabel != null) Text(s.fullInLabel!, style: const TextStyle(fontWeight: FontWeight.w700)),
-              Text('${(s.millivolts / 1000).toStringAsFixed(2)} V', style: const TextStyle(color: Colors.white70)),
             ]),
           ],
         ),
       ),
       SlantCard(
-        title: 'THE CAT',
-        light: true,
-        child: Text('Mood: ${s.moodLabel}', style: const TextStyle(fontWeight: FontWeight.w700)),
-      ),
-      SlantCard(
         title: 'SETTINGS',
         light: true,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Brightness ${s.brightness + 1}/5', style: const TextStyle(fontWeight: FontWeight.w700)),
-          _BrightnessSlider(value: s.brightness, onDone: link.setBrightness),
-          const Text('Screen off after', style: TextStyle(fontWeight: FontWeight.w700)),
+          const Text('Screen brightness', style: TextStyle(fontWeight: FontWeight.w700)),
+          Row(children: [
+            const Icon(Icons.brightness_low, color: ink),
+            Expanded(child: _BrightnessSlider(value: s.brightness, onDone: link.setBrightness)),
+            const Icon(Icons.brightness_high, color: ink),
+          ]),
+          const Text('Cat goes to sleep after', style: TextStyle(fontWeight: FontWeight.w700)),
           const SizedBox(height: 6),
           Wrap(spacing: 6, runSpacing: 6, children: [
             for (var i = 0; i < sleepLabels.length; i++)
@@ -228,25 +251,34 @@ class Dashboard extends StatelessWidget {
                 showCheckmark: false,
               ),
           ]),
+          const SizedBox(height: 4),
+          const Text('Shorter saves battery. "Never" keeps the screen on.', style: TextStyle(color: Colors.black54)),
           const SizedBox(height: 8),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             value: s.hearing,
             onChanged: link.setHearing,
             activeThumbColor: red,
-            title: const Text('Hearing', style: TextStyle(color: ink, fontWeight: FontWeight.w700)),
-            subtitle: const Text('React to claps and loud sounds', style: TextStyle(color: Colors.black54)),
+            title: const Text('React to sounds', style: TextStyle(color: ink, fontWeight: FontWeight.w700)),
+            subtitle: const Text('The cat jumps when you clap', style: TextStyle(color: Colors.black54)),
           ),
         ]),
       ),
       SlantCard(
         title: 'CLOCK',
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(s.time.isEmpty ? 'Orbit does not know the time yet.' : 'Orbit thinks it is ${s.time}.'),
-          const SizedBox(height: 12),
-          BigButton('SET CLOCK FROM PHONE', onPressed: link.setClock),
+          Text(s.time.isEmpty
+              ? 'Setting Orbit\'s clock from your phone...'
+              : 'Orbit\'s clock: ${s.time}. It is set from your phone by itself.'),
+          const SizedBox(height: 8),
+          TextButton(
+            onPressed: link.setClock,
+            style: TextButton.styleFrom(padding: EdgeInsets.zero),
+            child: const Text('Set it again', style: TextStyle(color: Colors.white, decoration: TextDecoration.underline)),
+          ),
         ]),
       ),
+      const HowToCard(),
       if (link.message != null) Text(link.message!, style: const TextStyle(color: red)),
       Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
         TextButton(onPressed: link.disconnect, child: const Text('Disconnect', style: TextStyle(color: paper))),
@@ -256,7 +288,7 @@ class Dashboard extends StatelessWidget {
               context: context,
               builder: (c) => AlertDialog(
                 title: const Text('Forget this Orbit?'),
-                content: const Text('The app forgets this Orbit and its PIN. You can find it again any time.'),
+                content: const Text('The app forgets this Orbit and its code. You can find it again any time.'),
                 actions: [
                   TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Keep')),
                   TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Forget')),
@@ -269,6 +301,48 @@ class Dashboard extends StatelessWidget {
         ),
       ]),
     ]);
+  }
+}
+
+/// The few gestures Orbit knows, in plain words. Folded away until tapped.
+class HowToCard extends StatelessWidget {
+  const HowToCard({super.key});
+
+  static const _tips = [
+    (Icons.touch_app, 'Wake the cat', 'Touch the screen, or pick Orbit up and hold it upright.'),
+    (Icons.favorite, 'Pet the cat', 'Slowly stroke the screen, or rest a finger on it. It purrs.'),
+    (Icons.swipe_down, 'Menu', 'Swipe down: Settings, Website and Battery. Tap a block to open it.'),
+    (Icons.swipe_left, 'Watch', 'Swipe left from the cat. Swipe right to come back.'),
+    (Icons.swipe_up, 'Back', 'Swipe up on any menu page. Pages also go back by themselves.'),
+    (Icons.screen_rotation, 'Play', 'Tilt Orbit and the eyes follow. Shake it and it gets dizzy.'),
+    (Icons.battery_charging_full, 'Charge', 'Plug in any USB-C charger. A sad cat with a red battery means "feed me".'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return SlantCard(
+      title: 'HOW TO',
+      light: true,
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: EdgeInsets.zero,
+          iconColor: ink,
+          collapsedIconColor: ink,
+          title: const Text('How to play with your cat', style: TextStyle(color: ink, fontWeight: FontWeight.w800)),
+          children: [
+            for (final t in _tips)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(t.$1, color: red),
+                title: Text(t.$2, style: const TextStyle(color: ink, fontWeight: FontWeight.w800)),
+                subtitle: Text(t.$3, style: const TextStyle(color: Colors.black87)),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

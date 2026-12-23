@@ -4,6 +4,7 @@
 #include <cstring>
 #include <algorithm>
 #include <functional>
+using std::max;   // ui.h uses Arduino's max()
 #include "../face.h"
 #include "../ui.h"
 #include "../orbitqr.h"
@@ -78,4 +79,8 @@ int main() {
   w.lookX = 0.3f; w.lookY = 0.5f;
   render("watch", [&](Pen<Strip>& p) { drawWatch(p, k, w); });
   printf("QR size %d\n", q.size);
+  render("phone_code", [&](Pen<Strip>& p) { drawPhoneCode(p, k, "1020", false, false); });
+  render("phone_code_wrong", [&](Pen<Strip>& p) { drawPhoneCode(p, k, "1020", true, false); });
+  { WatchView w; render("watch_unset", [&](Pen<Strip>& p) { drawWatch(p, k, w); }); }
 }
+

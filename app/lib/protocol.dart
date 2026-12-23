@@ -61,6 +61,23 @@ class OrbitStatus {
     );
   }
 
+  /// The mood as a sentence for people, e.g. "Your cat is happy to see you."
+  String get moodSentence => switch (mood) {
+        0 => 'Your cat is awake and looking around.',
+        1 => 'Your cat is getting sleepy.',
+        2 => 'Your cat is asleep. Touch it to wake it up.',
+        3 => 'Your cat is happy to see you!',
+        4 => 'Your cat is annoyed. Turn it the right way up!',
+        5 => 'Your cat just got a fright.',
+        6 => 'Your cat is being petted and purrs.',
+        7 => 'Your cat is dizzy. Give it a moment.',
+        8 => 'Your cat is tired. Its battery is low.',
+        _ => 'Your cat is here.',
+      };
+
+  /// Low and not plugged in (same rule as on Orbit).
+  bool get lowBattery => percent >= 0 && percent <= 15 && !usb;
+
   String get moodLabel => mood >= 0 && mood < moodLabels.length ? moodLabels[mood] : '?';
 
   /// "Full in 1 h 20 min", or null when not charging / not known.

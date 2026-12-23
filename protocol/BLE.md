@@ -80,6 +80,12 @@ One `key=value` per write:
 Everything but `pin` is ignored until the PIN was accepted on this
 connection. The PIN is the same as the website's (WEB_PIN).
 
+When a phone stays connected for 1.5 s without the right PIN, Orbit shows the
+PIN big on its own screen ("Type this code in the app"), with a hint if the last
+try was wrong. An app that saved the PIN sends it at once, so this screen never
+appears then. Once unlocked, the cat looks happy and chirps; the app then sets
+Orbit's clock by itself.
+
 ## Versioning
 
 `v` is the protocol version. Add new keys freely; the app ignores keys it does

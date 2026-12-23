@@ -113,7 +113,11 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
       - run: flutter test
-      - run: flutter build apk --release
+      - name: Version from CatFace/version.h
+        run: |
+          echo "ORBIT_VERSION=$(sed -n 's/^#define ORBIT_FW_VERSION "\(.*\)"/\1/p' ../CatFace/version.h)" >> "$GITHUB_ENV"
+          echo "ORBIT_BUILD=$(sed -n 's/^#define ORBIT_FW_BUILD \([0-9]*\).*/\1/p' ../CatFace/version.h)" >> "$GITHUB_ENV"
+      - run: flutter build apk --release --build-name="$ORBIT_VERSION" --build-number="$ORBIT_BUILD" --dart-define=ORBIT_VERSION="$ORBIT_VERSION" --dart-define=ORBIT_BUILD="$ORBIT_BUILD"
       - run: cp build/app/outputs/flutter-apk/app-release.apk build/orbit.apk
       - uses: actions/upload-artifact@v4
         with:
@@ -143,7 +147,11 @@ jobs:
           path: fw
       - run: cp ../fw/CatFace.ino.bin assets/firmware/orbit.bin
       - run: flutter pub get
-      - run: flutter build ios --release --no-codesign
+      - name: Version from CatFace/version.h
+        run: |
+          echo "ORBIT_VERSION=$(sed -n 's/^#define ORBIT_FW_VERSION "\(.*\)"/\1/p' ../CatFace/version.h)" >> "$GITHUB_ENV"
+          echo "ORBIT_BUILD=$(sed -n 's/^#define ORBIT_FW_BUILD \([0-9]*\).*/\1/p' ../CatFace/version.h)" >> "$GITHUB_ENV"
+      - run: flutter build ios --release --no-codesign --build-name="$ORBIT_VERSION" --build-number="$ORBIT_BUILD" --dart-define=ORBIT_VERSION="$ORBIT_VERSION" --dart-define=ORBIT_BUILD="$ORBIT_BUILD"
       # Unsigned .ipa: sign and install it with a free Apple ID (e.g. Sideloadly on Windows)
       - run: |
           mkdir -p build/Payload

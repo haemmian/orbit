@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'music_card.dart';
+import 'app_version.dart';
 import 'orbit_link.dart';
 import 'photo_page.dart';
 import 'protocol.dart';
@@ -50,6 +51,12 @@ class HomePage extends StatelessWidget {
                 const Center(child: Logo()),
                 const SizedBox(height: 26),
                 body,
+                if (link.state != LinkState.ready) ...[
+                  const SizedBox(height: 18),
+                  const Center(
+                    child: Text(appVersionLabel, style: TextStyle(color: Colors.white54, fontSize: 12)),
+                  ),
+                ],
               ],
             );
           },
@@ -293,11 +300,11 @@ class Dashboard extends StatelessWidget {
       if (link.updateAvailable || link.updating || link.updateMessage != null) UpdateCard(link: link),
       const HowToCard(),
       if (link.message != null) Text(link.message!, style: const TextStyle(color: red)),
-      if (s.firmware.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.only(top: 6),
-          child: Text('Orbit version ${s.firmware}', style: const TextStyle(color: Colors.white54, fontSize: 12)),
-        ),
+      Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Text(versionsLine(s.firmware, s.firmwareBuild),
+            style: const TextStyle(color: Colors.white54, fontSize: 12)),
+      ),
       Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
         TextButton(onPressed: link.disconnect, child: const Text('Disconnect', style: TextStyle(color: paper))),
         TextButton(

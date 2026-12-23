@@ -1,0 +1,246 @@
+﻿espcoredump.py v1.19.0
+NOTE: The ROM ELF file won't be loaded automatically since you are running the utility out of IDF.
+===============================================================
+==================== ESP32 CORE DUMP START ====================
+
+Crashed task handle: 0x3fcefa98, name: 'loopTask', GDB name: 'process 1070529176'
+Crashed task is not in the interrupt context
+
+================== CURRENT THREAD REGISTERS ===================
+exccause       0x1c (LoadProhibitedCause)
+excvaddr       0xd5fcee61
+epc1           0x40377efb
+epc2           0x0
+epc3           0x0
+epc4           0x0
+epc5           0x0
+epc6           0x0
+eps2           0x0
+eps3           0x0
+eps4           0x0
+eps5           0x0
+eps6           0x0
+pc             0x4038a3dd          0x4038a3dd <tlsf_malloc+277>
+lbeg           0x400570e8          1074098408
+lend           0x400570f3          1074098419
+lcount         0x0                 0
+sar            0x19                25
+ps             0x60923             395555
+threadptr      <unavailable>
+br             <unavailable>
+scompare1      <unavailable>
+acclo          <unavailable>
+acchi          <unavailable>
+m0             <unavailable>
+m1             <unavailable>
+m2             <unavailable>
+m3             <unavailable>
+fcr            <unavailable>
+fsr            <unavailable>
+pwrctl         <unavailable>
+pwrstat        <unavailable>
+eristat        <unavailable>
+cs_itctrl      <unavailable>
+cs_claimset    <unavailable>
+cs_claimclr    <unavailable>
+cs_lockaccess  <unavailable>
+cs_lockstatus  <unavailable>
+cs_authstatus  <unavailable>
+fault_info     <unavailable>
+trax_id        <unavailable>
+trax_control   <unavailable>
+trax_status    <unavailable>
+trax_data      <unavailable>
+trax_address   <unavailable>
+trax_pctrigger <unavailable>
+trax_pcmatch   <unavailable>
+trax_delay     <unavailable>
+trax_memstart  <unavailable>
+trax_memend    <unavailable>
+pmg            <unavailable>
+pmpc           <unavailable>
+pm0            <unavailable>
+pm1            <unavailable>
+pmctrl0        <unavailable>
+pmctrl1        <unavailable>
+pmstat0        <unavailable>
+pmstat1        <unavailable>
+ocdid          <unavailable>
+ocd_dcrclr     <unavailable>
+ocd_dcrset     <unavailable>
+ocd_dsr        <unavailable>
+a0             0x80389d1c          -2143773412
+a1             0x3fcebce0          1070513376
+a2             0xd5fcee5d          -704844195
+a3             0xe8                232
+a4             0x60920             395552
+a5             0x3fceff5c          1070530396
+a6             0x60923             395555
+a7             0x3fcb4f80          1070288768
+a8             0xf0                240
+a9             0x3                 3
+a10            0x8                 8
+a11            0x3fcef96c          1070528876
+a12            0x3fce0365          1070465893
+a13            0x3fcef990          1070528912
+a14            0x3fce02e5          1070465765
+a15            0x100               256
+
+==================== CURRENT THREAD STACK =====================
+#0  block_size (block=<optimized out>) at ../esp-idf/components/heap/tlsf/tlsf_block_functions.h:87
+#1  block_locate_free (control=0x3fcef96c, size=<synthetic pointer>) at ../esp-idf/components/heap/tlsf/tlsf_control_functions.h:618
+#2  tlsf_malloc (tlsf=0x3fcef96c, size=232) at ../esp-idf/components/heap/tlsf/tlsf.c:444
+#3  0x40389d1c in multi_heap_malloc_impl (heap=0x3fcef958, size=232) at ../esp-idf/components/heap/multi_heap.c:216
+#4  0x40389e7f in multi_heap_malloc (heap=0x3fcef958, size=220) at ../esp-idf/components/heap/multi_heap_poisoning.c:254
+#5  multi_heap_malloc (heap=0x3fcef958, size=220) at ../esp-idf/components/heap/multi_heap_poisoning.c:243
+#6  0x403768b1 in aligned_or_unaligned_alloc (offset=0, heap=<optimized out>, size=<optimized out>, alignment=<optimized out>) at ../esp-idf/components/heap/heap_caps_base.c:93
+#7  heap_caps_aligned_alloc_base (alignment=<optimized out>, size=<optimized out>, caps=<optimized out>) at ../esp-idf/components/heap/heap_caps_base.c:175
+#8  0x403768d0 in heap_caps_malloc_base (size=220, caps=2056) at ../esp-idf/components/heap/heap_caps_base.c:202
+#9  0x40376a4c in heap_caps_malloc (size=220, caps=2056) at ../esp-idf/components/heap/heap_caps.c:84
+#10 0x42075606 in spi_intr (arg=0xdc) at ../esp-idf/components/esp_driver_spi/src/gpspi/spi_master.c:1067
+#11 0x42089279 in r_lld_con_start_hook ()
+#12 0x42083ecc in ?? ()
+#13 0x42075bfa in spi_bus_add_device (host_id=1070513816, dev_config=0x0, handle=<optimized out>) at ../esp-idf/components/esp_driver_spi/src/gpspi/spi_master.c:575
+#14 0x4201d98f in std::vector<NimBLERemoteService*, std::allocator<NimBLERemoteService*> >::~vector (this=<optimized out>, __in_chrg=<optimized out>) at C:/Users/haemm/AppData/Local/Arduino15/packages/esp32/tools/esp-x32/2610/xtensa-esp-elf/include/c++/14.4.0/bits/stl_vector.h:751
+#15 NimBLEClient::NimBLEClient (this=0x3fcebf24, peerAddress=...) at C:\Users\haemm\Documents\Arduino\libraries\NimBLE-Arduino\src\NimBLEClient.cpp:94
+#16 0x42005ed3 in ble::ArtCb::ArtCb (this=0x0) at C:\Users\haemm\Documents\Arduino\libraries\NimBLE-Arduino\src/NimBLECharacteristic.h:292
+#17 ble::begin (pinCode=...) at C:\Users\haemm\workspace\orbit\CatFace/ble.h:317
+#18 0x4200bfb9 in loop () at C:\Users\haemm\workspace\orbit\CatFace/CatFace.ino:572
+#19 0x420365c6 in _uartAttachPins (uart_num=1 '\001', rxPin=<optimized out>, txPin=-32 '\340', ctsPin=-100 '\234', rtsPin=0 '\000') at C:\Users\haemm\AppData\Local\Arduino15\packages\esp32\hardware\esp32\3.3.13\cores\esp32\esp32-hal-uart.c:918
+#20 0x40385014 in vPortTaskWrapper (pxCode=0x4203659c <_uartAttachPins+384>, pvParameters=0x0) at ../esp-idf/components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c:143
+
+======================== THREADS INFO =========================
+  Id   Target Id          Frame 
+* 1    process 1070529176 block_size (block=<optimized out>) at ../esp-idf/components/heap/tlsf/tlsf_block_functions.h:87
+  2    process 1070317076 0x40380b52 in esp_cpu_wait_for_intr () at ../esp-idf/components/esp_hw_support/cpu.c:64
+  3    process 1070315548 0x40380b52 in esp_cpu_wait_for_intr () at ../esp-idf/components/esp_hw_support/cpu.c:64
+  4    process 1070330456 0x400559e0 in ?? ()
+  5    process 1070307752 0x400559e0 in ?? ()
+  6    process 1070320652 0x40385a1a in prvProcessReceivedCommands () at ../esp-idf/components/freertos/FreeRTOS-Kernel/timers.c:856
+  7    process 1070297776 0x400559e0 in ?? ()
+  8    process 1070295224 0x400559e0 in ?? ()
+
+
+       TCB             NAME PRIO C/B  STACK USED/FREE
+---------- ---------------- -------- ----------------
+0x3fcefa98         loopTask      1/1        1408/6780
+0x3fcbbe14            IDLE1      0/0          640/432
+0x3fcbb81c            IDLE0      0/0          640/440
+0x3fcbf258            audio      2/2         880/3212
+0x3fcb99a8        esp_timer    22/22         656/8044
+0x3fcbcc0c          Tmr Svc      1/1         592/2520
+0x3fcb72b0             ipc1    24/24         672/1364
+0x3fcb68b8             ipc0    24/24         672/1372
+
+==================== THREAD 1 (TCB: 0x3fcefa98, name: 'loopTask') =====================
+#0  block_size (block=<optimized out>) at ../esp-idf/components/heap/tlsf/tlsf_block_functions.h:87
+#1  block_locate_free (control=0x3fcef96c, size=<synthetic pointer>) at ../esp-idf/components/heap/tlsf/tlsf_control_functions.h:618
+#2  tlsf_malloc (tlsf=0x3fcef96c, size=232) at ../esp-idf/components/heap/tlsf/tlsf.c:444
+#3  0x40389d1c in multi_heap_malloc_impl (heap=0x3fcef958, size=232) at ../esp-idf/components/heap/multi_heap.c:216
+#4  0x40389e7f in multi_heap_malloc (heap=0x3fcef958, size=220) at ../esp-idf/components/heap/multi_heap_poisoning.c:254
+#5  multi_heap_malloc (heap=0x3fcef958, size=220) at ../esp-idf/components/heap/multi_heap_poisoning.c:243
+#6  0x403768b1 in aligned_or_unaligned_alloc (offset=0, heap=<optimized out>, size=<optimized out>, alignment=<optimized out>) at ../esp-idf/components/heap/heap_caps_base.c:93
+#7  heap_caps_aligned_alloc_base (alignment=<optimized out>, size=<optimized out>, caps=<optimized out>) at ../esp-idf/components/heap/heap_caps_base.c:175
+#8  0x403768d0 in heap_caps_malloc_base (size=220, caps=2056) at ../esp-idf/components/heap/heap_caps_base.c:202
+#9  0x40376a4c in heap_caps_malloc (size=220, caps=2056) at ../esp-idf/components/heap/heap_caps.c:84
+#10 0x42075606 in spi_intr (arg=0xdc) at ../esp-idf/components/esp_driver_spi/src/gpspi/spi_master.c:1067
+#11 0x42089279 in r_lld_con_start_hook ()
+#12 0x42083ecc in ?? ()
+#13 0x42075bfa in spi_bus_add_device (host_id=1070513816, dev_config=0x0, handle=<optimized out>) at ../esp-idf/components/esp_driver_spi/src/gpspi/spi_master.c:575
+#14 0x4201d98f in std::vector<NimBLERemoteService*, std::allocator<NimBLERemoteService*> >::~vector (this=<optimized out>, __in_chrg=<optimized out>) at C:/Users/haemm/AppData/Local/Arduino15/packages/esp32/tools/esp-x32/2610/xtensa-esp-elf/include/c++/14.4.0/bits/stl_vector.h:751
+#15 NimBLEClient::NimBLEClient (this=0x3fcebf24, peerAddress=...) at C:\Users\haemm\Documents\Arduino\libraries\NimBLE-Arduino\src\NimBLEClient.cpp:94
+#16 0x42005ed3 in ble::ArtCb::ArtCb (this=0x0) at C:\Users\haemm\Documents\Arduino\libraries\NimBLE-Arduino\src/NimBLECharacteristic.h:292
+#17 ble::begin (pinCode=...) at C:\Users\haemm\workspace\orbit\CatFace/ble.h:317
+#18 0x4200bfb9 in loop () at C:\Users\haemm\workspace\orbit\CatFace/CatFace.ino:572
+#19 0x420365c6 in _uartAttachPins (uart_num=1 '\001', rxPin=<optimized out>, txPin=-32 '\340', ctsPin=-100 '\234', rtsPin=0 '\000') at C:\Users\haemm\AppData\Local\Arduino15\packages\esp32\hardware\esp32\3.3.13\cores\esp32\esp32-hal-uart.c:918
+#20 0x40385014 in vPortTaskWrapper (pxCode=0x4203659c <_uartAttachPins+384>, pvParameters=0x0) at ../esp-idf/components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c:143
+
+==================== THREAD 2 (TCB: 0x3fcbbe14, name: 'IDLE1') =====================
+#0  0x40380b52 in esp_cpu_wait_for_intr () at ../esp-idf/components/esp_hw_support/cpu.c:64
+#1  0x420f8e9c in rtc_init (cfg=...) at ../esp-idf/components/esp_hw_support/port/esp32s3/rtc_init.c:71
+#2  0x40386182 in prvIdleTask (pvParameters=0x0) at ../esp-idf/components/freertos/FreeRTOS-Kernel/tasks.c:4350
+#3  0x40385014 in vPortTaskWrapper (pxCode=0x40386104 <prvIdleTask>, pvParameters=0x0) at ../esp-idf/components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c:143
+
+==================== THREAD 3 (TCB: 0x3fcbb81c, name: 'IDLE0') =====================
+#0  0x40380b52 in esp_cpu_wait_for_intr () at ../esp-idf/components/esp_hw_support/cpu.c:64
+#1  0x420f8e9c in rtc_init (cfg=...) at ../esp-idf/components/esp_hw_support/port/esp32s3/rtc_init.c:71
+#2  0x40386182 in prvIdleTask (pvParameters=0x0) at ../esp-idf/components/freertos/FreeRTOS-Kernel/tasks.c:4350
+#3  0x40385014 in vPortTaskWrapper (pxCode=0x40386104 <prvIdleTask>, pvParameters=0x0) at ../esp-idf/components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c:143
+
+==================== THREAD 4 (TCB: 0x3fcbf258, name: 'audio') =====================
+#0  0x400559e0 in ?? ()
+#1  0x403852d6 in vPortClearInterruptMaskFromISR (prev_level=<optimized out>) at ../esp-idf/components/freertos/FreeRTOS-Kernel/portable/xtensa/include/freertos/portmacro.h:560
+#2  vPortExitCritical (mux=0x3fcee004) at ../esp-idf/components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c:524
+#3  0x40384a23 in xQueueReceive (xQueue=0x3fcedfb0, pvBuffer=0x3fcedf2c, xTicksToWait=<optimized out>) at ../esp-idf/components/freertos/FreeRTOS-Kernel/queue.c:1632
+#4  0x42076ec8 in i2s_alloc_dma_desc (handle=0x2, bufsize=1070256326) at ../esp-idf/components/esp_driver_i2s/i2s_common.c:655
+#5  0x42012a85 in I2SClass::initPDMtx (this=0x0, rate=1070256326, bits_cfg=1024, ch=0) at C:\Users\haemm\AppData\Local\Arduino15\packages\esp32\hardware\esp32\3.3.13\libraries\ESP_I2S\src\ESP_I2S.cpp:790
+#6  0x42012aa4 in I2SClass::initPDMtx (this=0x3fcad4d4 <audio::i2s>, rate=1070256326, bits_cfg=1024, ch=0) at C:\Users\haemm\AppData\Local\Arduino15\packages\esp32\hardware\esp32\3.3.13\libraries\ESP_I2S\src\ESP_I2S.cpp:796
+#7  0x42009f50 in audio::task () at C:\Users\haemm\workspace\orbit\CatFace/audio.h:172
+#8  0x40385014 in vPortTaskWrapper (pxCode=0x42009ee0 <audio::task(void*)+240>, pvParameters=0x0) at ../esp-idf/components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c:143
+
+==================== THREAD 5 (TCB: 0x3fcb99a8, name: 'esp_timer') =====================
+#0  0x400559e0 in ?? ()
+#1  0x403852d6 in vPortClearInterruptMaskFromISR (prev_level=<optimized out>) at ../esp-idf/components/freertos/FreeRTOS-Kernel/portable/xtensa/include/freertos/portmacro.h:560
+#2  vPortExitCritical (mux=0x3fc9e8dc <xKernelLock>) at ../esp-idf/components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c:524
+#3  0x403875a5 in ulTaskGenericNotifyTake (uxIndexToWait=0, xClearCountOnExit=1, xTicksToWait=4294967295) at ../esp-idf/components/freertos/FreeRTOS-Kernel/tasks.c:5768
+#4  0x4203f063 in sar_periph_ctrl_pwdet_power_release () at ../esp-idf/components/esp_hw_support/port/esp32s3/sar_periph_ctrl.c:97
+#5  0x40385014 in vPortTaskWrapper (pxCode=0x4203f054 <sar_periph_ctrl_power_disable+80>, pvParameters=0x0) at ../esp-idf/components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c:143
+
+==================== THREAD 6 (TCB: 0x3fcbcc0c, name: 'Tmr Svc') =====================
+#0  0x40385a1a in prvProcessReceivedCommands () at ../esp-idf/components/freertos/FreeRTOS-Kernel/timers.c:856
+#1  prvTimerTask (pvParameters=<optimized out>) at ../esp-idf/components/freertos/FreeRTOS-Kernel/timers.c:688
+#2  0x40385014 in vPortTaskWrapper (pxCode=0x403859d8 <prvTimerTask>, pvParameters=0x0) at ../esp-idf/components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c:143
+
+==================== THREAD 7 (TCB: 0x3fcb72b0, name: 'ipc1') =====================
+#0  0x400559e0 in ?? ()
+#1  0x403852d6 in vPortClearInterruptMaskFromISR (prev_level=<optimized out>) at ../esp-idf/components/freertos/FreeRTOS-Kernel/portable/xtensa/include/freertos/portmacro.h:560
+#2  vPortExitCritical (mux=0x3fc9e8dc <xKernelLock>) at ../esp-idf/components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c:524
+#3  0x403875a5 in ulTaskGenericNotifyTake (uxIndexToWait=0, xClearCountOnExit=1, xTicksToWait=4294967295) at ../esp-idf/components/freertos/FreeRTOS-Kernel/tasks.c:5768
+#4  0x40375d31 in ipc_task (arg=<optimized out>) at ../esp-idf/components/esp_system/esp_ipc.c:62
+#5  0x40385014 in vPortTaskWrapper (pxCode=0x40375cf0 <ipc_task>, pvParameters=0x1) at ../esp-idf/components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c:143
+
+==================== THREAD 8 (TCB: 0x3fcb68b8, name: 'ipc0') =====================
+#0  0x400559e0 in ?? ()
+#1  0x403852d6 in vPortClearInterruptMaskFromISR (prev_level=<optimized out>) at ../esp-idf/components/freertos/FreeRTOS-Kernel/portable/xtensa/include/freertos/portmacro.h:560
+#2  vPortExitCritical (mux=0x3fc9e8dc <xKernelLock>) at ../esp-idf/components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c:524
+#3  0x403875a5 in ulTaskGenericNotifyTake (uxIndexToWait=0, xClearCountOnExit=1, xTicksToWait=4294967295) at ../esp-idf/components/freertos/FreeRTOS-Kernel/tasks.c:5768
+#4  0x40375d31 in ipc_task (arg=<optimized out>) at ../esp-idf/components/esp_system/esp_ipc.c:62
+#5  0x40385014 in vPortTaskWrapper (pxCode=0x40375cf0 <ipc_task>, pvParameters=0x0) at ../esp-idf/components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c:143
+
+
+======================= ALL MEMORY REGIONS ========================
+Name   Address   Size   Attrs
+.rtc.text 0x600fe000 0x54 R XA
+.rtc.force_fast 0x600fe054 0x4 RW A
+.rtc_noinit 0x50000200 0x0 RW  
+.rtc.force_slow 0x50000200 0x20 RW A
+.iram0.vectors 0x40374000 0x404 R XA
+.iram0.text 0x40374404 0x19cd3 R XA
+.dram0.data 0x3fc9e100 0x6266 RW A
+.flash.text 0x42000020 0xfaeb8 R XA
+.flash.appdesc 0x3c100020 0x100 R  A
+.flash.rodata 0x3c100120 0x3ea00 RW A
+.eh_frame 0x3c13eb20 0x689c R  A
+.iram0.data 0x4038e100 0x0 RW  
+.iram0.bss 0x4038e100 0x0 RW  
+.dram0.heap_start 0x3fcb5130 0x0 RW  
+.coredump.tasks.data 0x3fcefa98 0x160 RW 
+.coredump.tasks.data 0x3fcebc20 0x520 RW 
+.coredump.tasks.data 0x3fcbbe14 0x160 RW 
+.coredump.tasks.data 0x3fcbbb40 0x280 RW 
+.coredump.tasks.data 0x3fcbb81c 0x160 RW 
+.coredump.tasks.data 0x3fcbb550 0x280 RW 
+.coredump.tasks.data 0x3fcbf258 0x160 RW 
+.coredump.tasks.data 0x3fcbede0 0x370 RW 
+.coredump.tasks.data 0x3fcb99a8 0x160 RW 
+.coredump.tasks.data 0x3fcb9510 0x290 RW 
+.coredump.tasks.data 0x3fcbcc0c 0x160 RW 
+.coredump.tasks.data 0x3fcbc960 0x250 RW 
+.coredump.tasks.data 0x3fcb72b0 0x160 RW 
+.coredump.tasks.data 0x3fcb6f80 0x2a0 RW 
+.coredump.tasks.data 0x3fcb68b8 0x160 RW 
+.coredump.tasks.data 0x3fcb6590 0x2a0 RW 
+
+===================== ESP32 CORE DUMP END =====================
+===============================================================
+Done!

@@ -1,0 +1,93 @@
+﻿[0.6s] firmware 1.4 (build 5)
+ORBITFW|CatFace|5|1.4|
+[1.1s] QMI8658 found at 0x6B
+Touch ok
+battery: 100%, 4138 mV, usb 1, charging 0
+clock: set 20:29
+audio: speaker off (HAS_SPEAKER = false), microphone chip ok
+[1.6s] mic rms 8 (background 8, a clap needs > 1200)
+[3.7s] mic rms 6 (background 8, a clap needs > 1200)
+[5.2s] 9.1 fps, battery 100%
+[5.7s] mic rms 7 (background 8, a clap needs > 1200)
+[7.7s] mic rms 8 (background 8, a clap needs > 1200)
+[9.7s] mic rms 7 (background 8, a clap needs > 1200)
+[10.2s] 10.5 fps, battery 100%
+[11.7s] mic rms 8 (background 8, a clap needs > 1200)
+[13.8s] mic rms 8 (background 8, a clap needs > 1200)
+[15.8s] 10.5 fps, battery 100%
+mic rms 7 (background 8, a clap needs > 1200)
+[17.8s] mic rms 7 (background 8, a clap needs > 1200)
+[19.8s] mic rms 7 (background 8, a clap needs > 1200)
+[20.3s] 10.5 fps, battery 100%
+[20.8s] mood 1
+[21.8s] mic rms 7 (background 8, a clap needs > 1200)
+[23.9s] mic rms 12 (background 8, a clap needs > 1200)
+[25.9s] 9.4 fps, battery 100%
+mic rms 9 (background 8, a clap needs > 1200)
+[27.9s] mic rms 8 (background 8, a clap needs > 1200)
+[30s] mic rms 9 (background 8, a clap needs > 1200)
+[31s] 9.3 fps, battery 100%
+[32s] mic rms 8 (background 8, a clap needs > 1200)
+[34s] mic rms 8 (background 7, a clap needs > 1200)
+[36s] 9.3 fps, battery 100%
+mic rms 7 (background 7, a clap needs > 1200)
+[38.1s] mic rms 8 (background 8, a clap needs > 1200)
+[40.1s] mic rms 15 (background 10, a clap needs > 1200)
+[41.1s] 9.3 fps, battery 100%
+[42.1s] mic rms 7 (background 9, a clap needs > 1200)
+[44.2s] mic rms 8 (background 8, a clap needs > 1200)
+[46.2s] 9.3 fps, battery 100%
+mic rms 8 (background 7, a clap needs > 1200)
+[48.2s] mic rms 8 (background 7, a clap needs > 1200)
+[49.8s] mic rms 10 (background 8, a clap needs > 1200)
+[50.8s] 9.3 fps, battery 100%
+[51.8s] mic rms 9 (background 7, a clap needs > 1200)
+[53.8s] mic rms 7 (background 7, a clap needs > 1200)
+[55.8s] mic rms 7 (background 7, a clap needs > 1200)
+[56.3s] 9.4 fps, battery 100%
+[57.9s] mic rms 6 (background 7, a clap needs > 1200)
+[59.9s] mic rms 8 (background 7, a clap needs > 1200)
+[60.9s] mood 2
+[61.5s] 9.3 fps, battery 100%
+[62s] mic rms 7 (background 9, a clap needs > 1200)
+[64s] mic rms 7 (background 8, a clap needs > 1200)
+[66s] mic rms 6 (background 7, a clap needs > 1200)
+[66.5s] 4.0 fps, battery 100%
+[68s] mic rms 7 (background 7, a clap needs > 1200)
+[70s] mic rms 7 (background 7, a clap needs > 1200)
+[71.5s] 4.0 fps, battery 100%
+[72s] mic rms 7 (background 8, a clap needs > 1200)
+[74.1s] mic rms 9 (background 7, a clap needs > 1200)
+[76.1s] mic rms 5 (background 8, a clap needs > 1200)
+[77.1s] 4.0 fps, battery 100%
+[78.1s] mic rms 7 (background 7, a clap needs > 1200)
+[80.2s] mic rms 6 (background 7, a clap needs > 1200)
+[82.2s] mic rms 7 (background 8, a clap needs > 1200)
+4.0 fps, battery 100%
+[84.2s] mic rms 7 (background 7, a clap needs > 1200)
+[86.3s] mic rms 6 (background 7, a clap needs > 1200)
+[87.3s] 4.0 fps, battery 100%
+[88.3s] mic rms 6 (background 7, a clap needs > 1200)
+[90.4s] mic rms 11 (background 7, a clap needs > 1200)
+[92.4s] mic rms 7 (background 7, a clap needs > 1200)
+[92.9s] 4.0 fps, battery 100%
+[94.4s] mic rms 7 (background 7, a clap needs > 1200)
+[96.5s] mic rms 6 (background 7, a clap needs > 1200)
+[98s] 4.0 fps, battery 100%
+[98.5s] mic rms 6 (background 7, a clap needs > 1200)
+[100.5s] mic rms 8 (background 7, a clap needs > 1200)
+[102.5s] mic rms 7 (background 7, a clap needs > 1200)
+[103.5s] 4.0 fps, battery 100%
+[104.5s] mic rms 7 (background 7, a clap needs > 1200)
+[106.5s] mic rms 6 (background 7, a clap needs > 1200)
+[108.6s] mic rms 5 (background 7, a clap needs > 1200)
+4.0 fps, battery 100%
+[110.1s] mic rms 6 (background 7, a clap needs > 1200)
+[112.1s] mic rms 7 (background 7, a clap needs > 1200)
+[113.6s] 4.0 fps, battery 100%
+[114.1s] mic rms 7 (background 7, a clap needs > 1200)
+[116.2s] mic rms 6 (background 7, a clap needs > 1200)
+[118.2s] mic rms 7 (background 8, a clap needs > 1200)
+[119.2s] 4.0 fps, battery 100%
+[120.2s] mic rms 7 (background 8, a clap needs > 1200)
+

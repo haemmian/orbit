@@ -1,0 +1,30 @@
+﻿, battery 92%
+mic rms 6 (background 7, a clap needs > 1200)
+mic eds > 1200)
+ESP-ROM:esp32s3-20210327
+Build:Mar 27 2021
+rst:0x15 (USB_UART_CHIP_RESET),boot:0x2b (SPI_FAST_FLASH_BOOT)
+Saved PC:0x40380b52
+SPIWP:0xee
+mode:DIO, clock div:1
+load:0x3fce2820,len:0x1120
+load:0x403c8700,len:0xc00
+load:0x403cb700,len:0x30a0
+entry 0x403c88a4
+firmware 1.1 (build 2)
+ORBITFW|CatFace|2|1.1|
+QMI8658 found at 0x6B
+Touch ok
+battery: 95%, 4175 mV, usb 1, charging 1
+clock: set 20:15
+audio: speaker chip ok, microphone chip ok
+mic rms 16 (background 16, a clap needs > 1200)
+mic rms 21 (background 18, a clap needs > 1200)
+9.0 fps, battery 95%
+mic rms 14 (background 16, a clap needs > 1200)
+mic rms 21 (background 16, a clap needs > 1200)
+mic rms 11 (background 14, a clap needs > 1200)
+10.5 fps, battery 95%
+mic rms 14 (background 14, a clap needs > 1200)
+mic rms 20 (background 15, a clap needs > 1200)
+

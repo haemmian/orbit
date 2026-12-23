@@ -9,6 +9,7 @@ using std::max;   // ui.h uses Arduino's max()
 #include "../ui.h"
 #include "../orbitqr.h"
 #include "../music_ui.h"
+#include "../photo_ui.h"
 
 using namespace cat;
 static uint16_t screen[N * N];
@@ -95,5 +96,22 @@ int main() {
     MusicView m2; m2.title = "A very long song title that does not fit on one line"; m2.artist = "Some Artist";
     m2.linked = false; m2.pressed = -1;
     render("music_nocover", [&](Pen<Strip>& p) { drawMusic(p, k, m2); });
+  }
+
+  // Photo screen: a test picture (sky above, a red arrow pointing up), still and turned
+  {
+    static uint16_t ph[PHOTO_N * PHOTO_N];
+    for (int y = 0; y < PHOTO_N; y++)
+      for (int x = 0; x < PHOTO_N; x++) {
+        bool arrow = (y > 80 && y < 380 && fabsf(x - 232.f) < 30) ||
+                     (y > 40 && y < 160 && fabsf(x - 232.f) < (y - 40) * 0.9f);
+        ph[y * PHOTO_N + x] = arrow ? rgb(230, 30, 40) : y < 232 ? rgb(90 + x / 5, 150, 230) : rgb(40, 120 + x / 6, 50);
+      }
+    PhotoView pv; pv.img = ph;
+    render("photo", [&](Pen<Strip>& p) { drawPhoto(p, k, pv); });
+    pv.angle = 0.6f;
+    render("photo_turned", [&](Pen<Strip>& p) { drawPhoto(p, k, pv); });
+    PhotoView none;
+    render("photo_none", [&](Pen<Strip>& p) { drawPhoto(p, k, none); });
   }
 }

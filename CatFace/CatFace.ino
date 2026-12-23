@@ -14,10 +14,14 @@
 //   down  -> menu with three blocks: Settings, Website, Battery (tap one)
 //   left  -> watch (swipe right to come back)
 //   right -> music, while the phone plays something (swipe left to come back)
+//   up    -> photo, once the app sent one (swipe down to come back)
 //   up    -> back, from any menu page
 // Music: when the phone starts a new song (YouTube Music or any player), Orbit
 // shows its cover and name with back / play-pause / skip buttons for about a
 // minute, then the screen goes dark. Touch or pick Orbit up to see it again.
+// Photo: pick a picture in the app, choose the round part to show, and Orbit
+// shows it turning slowly like a record (or staying upright, or still). A new
+// photo comes up by itself; the screen still goes dark at the usual time.
 // Website: Orbit opens its own Wi-Fi; scan the QR code on the Website page with a
 // phone, enter the PIN and change the settings or see the battery there.
 //
@@ -66,6 +70,8 @@ constexpr uint32_t MUSIC_SHOW_S = 60;
 constexpr uint32_t MUSIC_WAIT_PHONE_MS = 12000;
 // The music screen only changes when the song does: redraw it this often.
 constexpr uint32_t MUSIC_FRAME_MS = 1000;
+// Photo screen: frame time while it turns (the turning is smooth at ~20 fps).
+constexpr uint32_t PHOTO_FRAME_MS = 50;
 
 // Touch: if swipes or taps come out mirrored, flip these.
 constexpr bool TOUCH_MIRROR_X = false, TOUCH_MIRROR_Y = false;
@@ -115,7 +121,7 @@ String wifiPass;
 cat::BatteryInfo battery;
 uint32_t batteryReadMs = 0;
 
-enum class Screen { Face, Watch, Menu, Settings, Website, Battery, PhoneCode, Updating, Music };
+enum class Screen { Face, Watch, Menu, Settings, Website, Battery, PhoneCode, Updating, Music, Photo };
 Screen screen = Screen::Face;
 uint32_t screenSinceMs = 0, lastTouchUiMs = 0;
 uint32_t musicShownMs = 0;           // music screen: when it last came up or was touched
@@ -204,7 +210,7 @@ void saveSettings() {
 }
 
 void drawFrame(const cat::FaceState& s, const cat::WatchView& w, const cat::QrView& q,
-               const cat::MusicView& m, float slashT) {
+               const cat::MusicView& m, float slashT, const cat::PhotoView& ph = cat::PhotoView()) {
   cat::Strip strip{stripBuf};
   const float t = millis() / 1000.0f;
   const float appear = fminf(1.f, (millis() - screenSinceMs) / 260.0f);
@@ -223,6 +229,7 @@ void drawFrame(const cat::FaceState& s, const cat::WatchView& w, const cat::QrVi
       case Screen::Website: cat::drawWebsite(pen, colors, q); break;
       case Screen::Battery: cat::drawBattery(pen, colors, battery, t); break;
       case Screen::Music: cat::drawMusic(pen, colors, m); break;
+      case Screen::Photo: cat::drawPhoto(pen, colors, ph); break;
       case Screen::Updating:
         cat::drawUpdating(pen, colors, ota::state == ota::DONE ? 100 : ota::percent(), ota::state, t);
         break;
@@ -281,6 +288,16 @@ bool webSet(const String& key, int v) {
   if (key == "brightness") settings.brightness = constrain(v, 0, 4);
   else if (key == "sleep") settings.sleep = constrain(v, 0, 5);
   else if (key == "hearing") settings.hearing = v != 0;
+  else if (key == "spin") {   // how the photo turns, see photo_ui.h
+    photo::spin = (uint8_t)constrain(v, 0, 4);
+    prefs.putInt("spin", photo::spin);
+    lastActiveMs = millis();
+    return true;
+  }
+  else if (key == "photo") {   // photo=0: remove the photo
+    if (v == 0) { photo::clear(); prefs.putUInt("phok", 0); }
+    return true;
+  }
   else if (key == "wake") {   // the app's WAKE UP button: the cat wakes up happy
     lastActiveMs = millis();
     happyUntil = millis() + 2600;
@@ -346,6 +363,10 @@ void onSwipe(char dir, uint32_t now) {   // 'L' 'R' 'U' 'D' = direction the fing
       if (dir == 'D') goTo(Screen::Menu, now);
       if (dir == 'L') goTo(Screen::Watch, now);
       if (dir == 'R' && music::known()) goTo(Screen::Music, now);
+      if (dir == 'U' && photo::have) goTo(Screen::Photo, now);
+      break;
+    case Screen::Photo:
+      if (dir == 'D') goTo(Screen::Face, now);
       break;
     case Screen::Music:
       if (dir == 'L' || dir == 'U') goTo(Screen::Face, now);
@@ -495,6 +516,7 @@ void setup() {
   audio::begin();
 
   music::begin();
+  photo::begin(prefs.getUInt("phok", 0), (uint8_t)prefs.getInt("spin", cat::SPIN_SLOW));
   ble::begin(WEB_PIN);   // same PIN as the website
   ble::start();
 
@@ -573,6 +595,16 @@ void loop() {
     }
     if ((ev & music::STOPPED) && screen == Screen::Music) goTo(Screen::Face, now);
   }
+  // ---- A new photo from the app: show it (the screen-off timer starts over, as for a setting).
+  if (photo::loop()) {
+    prefs.putUInt("phok", photo::shownKey);
+    if (power == AWAKE) {
+      goTo(Screen::Photo, now);
+      lastActiveMs = now;
+    }
+  }
+  if (screen == Screen::Photo && !photo::have) goTo(Screen::Face, now);   // removed from the app
+  if (photo::takeChanged()) ble::notifyAll();   // the app waits for "pho" (or "phoerr")
   readMotion(now, dt);
   readTouch(now);
   if (audio::takeLoud() && power == AWAKE && settings.hearing) {
@@ -634,7 +666,7 @@ void loop() {
 
   // Menu pages fall back to the cat when nobody touches them.
   if (screen != Screen::Face && screen != Screen::Watch && screen != Screen::PhoneCode &&
-      screen != Screen::Music && now - lastTouchUiMs > MENU_TIMEOUT_S * 1000 && now - screenSinceMs > MENU_TIMEOUT_S * 1000)
+      screen != Screen::Music && screen != Screen::Photo && now - lastTouchUiMs > MENU_TIMEOUT_S * 1000 && now - screenSinceMs > MENU_TIMEOUT_S * 1000)
     goTo(Screen::Face, now);
   if (pressed >= 0 && (int32_t)(now - pressedUntil) > 0 && !touching) { pressed = -1; musicDirty = true; }
   // Woken up on the music screen but no phone came back: back to the cat.
@@ -788,13 +820,25 @@ void loop() {
     if (draw) { drawnMs = now; musicDirty = false; }
   }
 
-  if (draw) drawFrame(s, w, q, mv, slashT);
+  // ---- Photo screen: turning, upright or still. Draw only when it moved.
+  cat::PhotoView pv;
+  if (screen == Screen::Photo) {
+    pv.img = photo::img;
+    const bool moved = photo::turn(dt, faceGx, faceGy);
+    pv.angle = photo::angle;
+    static uint32_t drawnMs = 0;
+    draw = moved || now - slashStartMs < 450 || now - drawnMs > MUSIC_FRAME_MS;
+    if (draw) drawnMs = now;
+  }
+
+  if (draw) drawFrame(s, w, q, mv, slashT, pv);
 
   // Frame cap: about 30 fps awake, 10 fps while the cat sleeps. The rest of the
   // time the CPU idles instead of drawing frames nobody can tell apart.
   {
     uint32_t frameMs = (mood == Mood::Asleep && screen == Screen::Face) ? ASLEEP_FRAME_MS
                        : (screen == Screen::Music && !draw)               ? 100
+                       : screen == Screen::Photo                          ? PHOTO_FRAME_MS
                                                                           : FRAME_MS;
     // Keep looking at the touch chip while waiting, so a quick tap isn't missed
     // between the sleeping cat's slow frames.

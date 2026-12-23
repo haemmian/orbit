@@ -19,6 +19,7 @@
 #include "ota.h"      // wireless firmware updates (data arrives here)
 #include "music.h"   // songs from the phone (MUSIC / ART below)
 #include "ams.h"     // songs from an iPhone itself (Apple Media Service)
+#include "photo.h"   // round, turning photos from the phone (PHOTO below)
 
 // Implemented in CatFace.ino (shared with the website)
 void webStatusJson(String& out);
@@ -35,6 +36,7 @@ const char* STATUS_UUID = "4f520002-3508-4858-912b-5322d6695a8f";
 const char* COMMAND_UUID = "4f520003-3508-4858-912b-5322d6695a8f";
 const char* MUSIC_UUID = "4f520006-3508-4858-912b-5322d6695a8f";
 const char* ART_UUID = "4f520007-3508-4858-912b-5322d6695a8f";
+const char* PHOTO_UUID = "4f520008-3508-4858-912b-5322d6695a8f";   // photo JPEG pieces
 // Right after waking up Orbit advertises fast for a while, so a phone that
 // waits for it (the music link on Android) is back within a second or two.
 constexpr uint32_t FAST_ADV_MS = 20000;
@@ -155,6 +157,15 @@ class ArtCb : public NimBLECharacteristicCallbacks {
   }
 };
 
+// PHOTO: a round photo as a JPEG, in pieces
+class PhotoCb : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
+    if (ota::busy() || !authed(info.getConnHandle())) return;
+    NimBLEAttValue v = c->getValue();
+    photo::onData(v.data(), v.size());
+  }
+};
+
 // Firmware bytes from the phone (write without response). Only an unlocked
 // phone that started the update gets this far (ota::onData checks the owner).
 class OtaCb : public NimBLECharacteristicCallbacks {
@@ -174,6 +185,12 @@ void otaJson(String& out) {
   }
 }
 
+// Photo fields for STATUS: which photo Orbit shows, how it turns, why the last one failed.
+void photoJson(String& out) {
+  out += ",\"pho\":" + String(photo::shownKey) + ",\"spin\":" + String(photo::spin);
+  if (photo::err) { out += ",\"phoerr\":\""; out += photo::err; out += "\""; }
+}
+
 void refreshStatus() {
   String j;
   String full;
@@ -186,6 +203,7 @@ void refreshStatus() {
     webStatusJson(j);                     // {"percent":..,...}
     full = "{\"v\":1,\"auth\":1," + j.substring(1, j.length() - 1);
     otaJson(full);
+    photoJson(full);
     full += "}";
   }
   portENTER_CRITICAL(&mux);
@@ -297,6 +315,9 @@ void begin(const String& pinCode) {
   NimBLECharacteristic* art = svc->createCharacteristic(
       ART_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR, 512);
   art->setCallbacks(new ArtCb());
+  NimBLECharacteristic* photoChr = svc->createCharacteristic(
+      PHOTO_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR, 512);
+  photoChr->setCallbacks(new PhotoCb());
   NimBLECharacteristic* otaChr = svc->createCharacteristic(OTA_UUID, NIMBLE_PROPERTY::WRITE_NR);
   otaChr->setCallbacks(new OtaCb());
   server->start();

@@ -179,6 +179,8 @@ class OtaCb : public NimBLECharacteristicCallbacks {
 void otaJson(String& out) {
   out += ",\"fw\":\"" ORBIT_FW_VERSION "\",\"fwb\":" + String(ORBIT_FW_BUILD);
   if (ota::onTrial) out += ",\"trial\":1";
+  out += ",\"rst\":" + String(ota::lastReset);
+  if (ota::rolledBack) out += ",\"rb\":1";
   if (ota::state != ota::IDLE) {
     out += ",\"ota\":" + String(ota::state) + ",\"got\":" + String((uint32_t)ota::got);
     if (ota::state == ota::FAILED && ota::err) { out += ",\"otaerr\":\""; out += ota::err; out += "\""; }

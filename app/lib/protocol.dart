@@ -44,6 +44,7 @@ class OrbitStatus {
   final String firmware; // e.g. "1.1", "" = too old for wireless updates
   final int firmwareBuild; // 0 = too old for wireless updates
   final bool onTrial; // a new version just started and checks itself
+  final int lastReset; // why Orbit last restarted (ESP reset reason), 0 = unknown
   final int photoKey; // the photo Orbit shows, 0 = none
   final int spin; // 0..4, see spinLabels
   final String? photoError; // why the last photo did not arrive
@@ -64,6 +65,7 @@ class OrbitStatus {
     this.firmware = '',
     this.firmwareBuild = 0,
     this.onTrial = false,
+    this.lastReset = 0,
     this.photoKey = 0,
     this.spin = 1,
     this.photoError,
@@ -87,6 +89,7 @@ class OrbitStatus {
       firmware: (j['fw'] as String?) ?? '',
       firmwareBuild: i('fwb', 0),
       onTrial: i('trial', 0) == 1,
+      lastReset: i('rst', 0),
       photoKey: i('pho', 0),
       spin: i('spin', 1).clamp(0, 4),
       photoError: j['phoerr'] as String?,
@@ -144,6 +147,15 @@ class Cmd {
 }
 
 /// Update progress from a STATUS message (keys ota, got, otaerr).
+/// Why Orbit last restarted, in a few words (only shown after a failed update).
+String resetLabel(int r) => switch (r) {
+      4 => 'it crashed',
+      5 || 6 || 7 => 'it got stuck',
+      9 => 'the battery dipped',
+      3 => 'it restarted itself',
+      _ => 'code $r',
+    };
+
 class OtaProgress {
   final int state; // 0 idle, 1 receiving, 2 done (restarting), -1 failed
   final int got;

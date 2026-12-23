@@ -576,7 +576,8 @@ class OrbitLink extends ChangeNotifier {
       _expectBuild = null;
       updateFailed = true;
       updateMessage = 'The new version did not start properly, so Orbit went back to '
-          'version ${status.firmware}. Nothing is broken.';
+          'version ${status.firmware}. Nothing is broken.'
+          '${status.lastReset > 0 ? ' (Why: ${resetLabel(status.lastReset)}.)' : ''}';
     }
   }
 

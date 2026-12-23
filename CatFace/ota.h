@@ -145,8 +145,18 @@ void trialExpired(void*) {
 }
 
 // Once, early in setup().
+// Why the chip last restarted (esp_reset_reason_t). After a rolled-back update
+// this is how the new version ended, e.g. 4 = crash (panic), 5/6/7 = watchdog,
+// 9 = brownout. The app shows it next to "went back to the old version".
+int lastReset = 0;
+bool rolledBack = false;   // the other slot holds a version that failed its trial
+
 void checkBoot() {
   Serial.printf("firmware %s (build %d)\n", ORBIT_FW_VERSION, ORBIT_FW_BUILD);
+  lastReset = (int)esp_reset_reason();
+  const esp_partition_t* bad = esp_ota_get_last_invalid_partition();
+  rolledBack = bad != nullptr;
+  Serial.printf("reset reason %d%s\n", lastReset, rolledBack ? ", the other version failed its trial" : "");
   const esp_partition_t* running = esp_ota_get_running_partition();
   esp_ota_img_states_t st;
   if (running && esp_ota_get_state_partition(running, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) {

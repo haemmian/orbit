@@ -60,8 +60,19 @@ bool advertising = false;
 
 // ---- per-connection state (Bluetooth task and main loop) --------------------
 portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
-struct Link { uint16_t handle = 0xffff; bool authed = false; const char* err = nullptr; uint32_t since = 0; };
+// appSince: when the Orbit app on this connection first read STATUS or wrote
+// COMMAND (0 = not yet). A paired iPhone also connects by itself, without the
+// app (for the music); such a bare connection never touches Orbit's
+// characteristics and must not bring up the code screen.
+struct Link { uint16_t handle = 0xffff; bool authed = false; const char* err = nullptr; uint32_t since = 0; uint32_t appSince = 0; };
+
 Link links[MAX_LINKS];
+// The app showed up on this connection (Bluetooth task).
+void appSeen(uint16_t h) {
+  portENTER_CRITICAL(&mux);
+  for (auto& l : links) if (l.handle == h && !l.appSince) l.appSince = millis() | 1;
+  portEXIT_CRITICAL(&mux);
+}
 char statusJson[360] = "{}";   // last authorised status, built on the main loop
 
 // Commands waiting for the main loop
@@ -113,6 +124,7 @@ class ServerCb : public NimBLEServerCallbacks {
 
 class StatusCb : public NimBLECharacteristicCallbacks {
   void onRead(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
+    appSeen(info.getConnHandle());
     String s;
     portENTER_CRITICAL(&mux);
     Link copy = findLink(info.getConnHandle()) ? *findLink(info.getConnHandle()) : Link();
@@ -124,6 +136,7 @@ class StatusCb : public NimBLECharacteristicCallbacks {
 
 class CommandCb : public NimBLECharacteristicCallbacks {
   void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
+    appSeen(info.getConnHandle());
     std::string v = c->getValue();
     uint8_t next = (qHead + 1) % 8;
     if (next == qTail || v.empty()) return;   // queue full: drop
@@ -377,7 +390,7 @@ bool waitingForCode(uint32_t afterMs = 1500) {
   uint32_t now = millis();
   portENTER_CRITICAL(&mux);
   for (auto& l : links)
-    if (l.handle != 0xffff && !l.authed && now - l.since > afterMs) w = true;
+    if (l.handle != 0xffff && !l.authed && l.appSince && now - l.appSince > afterMs) w = true;
   portEXIT_CRITICAL(&mux);
   return w;
 }

@@ -180,12 +180,15 @@ class OrbitLink extends ChangeNotifier {
     if (state == LinkState.connecting || state == LinkState.needPin || state == LinkState.ready) {
       return;
     }
-    final bgTask = await _beginBackground('connect');
+    // Set the state before the first await: two callers (two scan results, or
+    // the scan and iOS's own reconnect) must never both get past the check
+    // above. That happened, and Orbit got the PIN twice (24 Dec crash).
+    _set(LinkState.connecting);
     await _stopScan();
     _retryTimer?.cancel();
     _device = d;
     _clockSent = false;
-    _set(LinkState.connecting);
+    final bgTask = await _beginBackground('connect');
     try {
       _connSub?.cancel();
       _connSub = d.connectionStream.listen((connected) {

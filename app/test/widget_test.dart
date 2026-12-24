@@ -51,6 +51,6 @@ void main() {
 
   test('version line', () {
     expect(versionsLine('', 0), appVersionLabel);
-    expect(versionsLine('1.3', 4), '$appVersionLabel  ·  Orbit 1.3 (build 4)');
+    expect(versionsLine('1.6.0', 7), '$appVersionLabel  ·  Orbit 1.6.0');
   });
 }

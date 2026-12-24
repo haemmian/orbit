@@ -4,10 +4,10 @@
 const appVersion = String.fromEnvironment('ORBIT_VERSION', defaultValue: 'dev');
 const appBuild = int.fromEnvironment('ORBIT_BUILD', defaultValue: 0);
 
-const appVersionLabel = appBuild > 0 ? 'App $appVersion (build $appBuild)' : 'App $appVersion';
+// The build number is internal (update check, store version code) and not shown.
+const appVersionLabel = 'App $appVersion';
 
 String versionsLine(String orbitVersion, int orbitBuild) {
   if (orbitVersion.isEmpty) return appVersionLabel;
-  final orbit = orbitBuild > 0 ? 'Orbit $orbitVersion (build $orbitBuild)' : 'Orbit $orbitVersion';
-  return '$appVersionLabel  ·  $orbit';
+  return '$appVersionLabel  ·  Orbit $orbitVersion';
 }

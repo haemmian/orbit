@@ -96,7 +96,7 @@ Orbit's clock by itself.
 
 ### Firmware version (in STATUS)
 
-Every authorised STATUS also has `fw` (e.g. `"1.1"`) and `fwb` (build number,
+Every authorised STATUS also has `fw` (e.g. `"1.6.0"`, shown to people) and `fwb` (internal build number, compared for updates,
 from `CatFace/version.h`). No `fwb` means an Orbit from before wireless
 updates; it needs one USB flash first. `"trial":1` means a just-installed
 version is still checking itself (see below).

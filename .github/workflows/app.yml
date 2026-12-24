@@ -11,8 +11,9 @@
 # builds everything, the iPhone app included, and publishes release v<version>
 # as a pre-release (not tested on Orbit yet). When that version reaches prod,
 # the same release becomes a normal, "latest" release. A version pushed straight
-# to prod is published as a normal release. So: raise ORBIT_FW_VERSION and
-# ORBIT_FW_BUILD for every version you hand out.
+# to prod is published as a normal release. So: raise ORBIT_FW_VERSION
+# (general.features.fixes, e.g. 1.6.0 -> 1.6.1) and ORBIT_FW_BUILD (+1, internal)
+# for every version you hand out.
 
 name: Orbit app
 

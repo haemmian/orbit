@@ -10,52 +10,54 @@ import 'protocol.dart';
 /// the title and artist but not the cover. Only the title and artist go to
 /// Apple's public iTunes Search API (no account, no key). Returns a
 /// [coverSize] x [coverSize] JPEG for Orbit, or null when nothing fits.
+/// Throws when offline or the server fails (not remembered, so it can try again).
 class CoverLookup {
   final Map<String, Uint8List?> _cache = {};
 
   Future<Uint8List?> find(String title, String artist) async {
     final id = '${artist.toLowerCase()}|${title.toLowerCase()}';
     if (_cache.containsKey(id)) return _cache[id];
-    Uint8List? jpg;
-    try {
-      jpg = await _find(title, artist);
-    } catch (_) {
-      jpg = null; // offline, or a picture we can't read: Orbit keeps its note
-    }
+    final jpg = await _find(title, artist);
     if (_cache.length > 50) _cache.clear();
     _cache[id] = jpg;
     return jpg;
   }
 
-  Future<Uint8List?> _find(String title, String artist) async {
-    final term = '$artist $title'.trim();
-    if (term.isEmpty) return null;
-    final uri = Uri.https('itunes.apple.com', '/search',
-        {'term': term, 'media': 'music', 'entity': 'song', 'limit': '10'});
-    final body = await _get(uri);
-    if (body == null) return null;
-    final results = (jsonDecode(utf8.decode(body)) as Map<String, dynamic>)['results'] as List? ?? [];
-    if (results.isEmpty) return null;
+  // YouTube Music titles and artists often carry extras the music store
+  // doesn't: "(Official Video)", "[Lyrics]", "feat. X", "Artist - Topic",
+  // "ArtistVEVO", or "Artist - Song" as the title of a video.
+  static String cleanTitle(String t) => t
+      .replaceAll(RegExp(r'\s*[\(\[][^\)\]]*[\)\]]'), '')
+      .replaceAll(RegExp(r'\s+(feat\.?|ft\.?|featuring)\s.*$', caseSensitive: false), '')
+      .replaceAll(RegExp(r'\s*\|.*$'), '')
+      .trim();
+  static String cleanArtist(String a) => a
+      .replaceAll(RegExp(r'\s*-\s*Topic$', caseSensitive: false), '')
+      .replaceAll(RegExp(r'VEVO$'), '')
+      .replaceAll(RegExp(r'\s*(,|&| x | feat\.?| ft\.?).*$', caseSensitive: false), '')
+      .trim();
+  static String norm(String s) =>
+      s.toLowerCase().replaceAll(RegExp(r'\(.*?\)|\[.*?\]'), '').replaceAll(RegExp(r'[^a-z0-9]'), '');
 
-    // The best match: same title (ignoring "(Remastered)" etc.) and artist, else the first hit.
-    String norm(String s) => s.toLowerCase().replaceAll(RegExp(r'\(.*?\)|\[.*?\]'), '').replaceAll(RegExp(r'[^a-z0-9]'), '');
-    final t = norm(title), a = norm(artist);
+  Future<Uint8List?> _find(String title, String artist) async {
+    final t = cleanTitle(title), a = cleanArtist(artist);
+    // "Artist - Song" as the title (a music video): split it
+    final dash = t.indexOf(' - ');
+    final tries = <(String, String)>[(a, t)];
+    if (dash > 0) tries.add((t.substring(0, dash).trim(), t.substring(dash + 3).trim()));
+    tries.add(('', t)); // the title alone
     Map<String, dynamic>? best;
-    for (final r in results.cast<Map<String, dynamic>>()) {
-      final rt = norm('${r['trackName'] ?? ''}'), ra = norm('${r['artistName'] ?? ''}');
-      if (rt == t && (a.isEmpty || ra.contains(a) || a.contains(ra))) {
-        best = r;
-        break;
-      }
-      if (best == null && (rt.contains(t) || t.contains(rt)) && (a.isEmpty || ra.contains(a) || a.contains(ra))) best = r;
+    for (final (qa, qt) in tries) {
+      if (qt.isEmpty) continue;
+      best = await _search(qa, qt);
+      if (best != null) break;
     }
-    best ??= results.first as Map<String, dynamic>;
+    if (best == null) return null;
     final small = best['artworkUrl100'] as String?;
     if (small == null) return null;
     // Apple serves any size by changing the number in the address
     final big = small.replaceFirst(RegExp(r'\d+x\d+bb'), '600x600bb');
     final pic = await _get(Uri.parse(big));
-    if (pic == null) return null;
     final decoded = img.decodeImage(pic);
     if (decoded == null) return null;
     final square = img.copyResizeCropSquare(decoded, size: coverSize, interpolation: img.Interpolation.average);
@@ -66,12 +68,37 @@ class CoverLookup {
     return null;
   }
 
-  Future<Uint8List?> _get(Uri uri) async {
+  /// The store's best match for [title] by [artist] ('' = any), or null.
+  Future<Map<String, dynamic>?> _search(String artist, String title) async {
+    final uri = Uri.https('itunes.apple.com', '/search',
+        {'term': '$artist $title'.trim(), 'media': 'music', 'entity': 'song', 'limit': '15'});
+    final body = await _get(uri);
+    final results = ((jsonDecode(utf8.decode(body)) as Map<String, dynamic>)['results'] as List? ?? [])
+        .cast<Map<String, dynamic>>();
+    final t = norm(title), a = norm(artist);
+    if (t.isEmpty) return null;
+    bool artistOk(Map<String, dynamic> r) {
+      if (a.isEmpty) return true;
+      final ra = norm('${r['artistName'] ?? ''}');
+      return ra.contains(a) || a.contains(ra);
+    }
+    // Same title first, then a title that contains it (or the other way round)
+    for (final r in results) {
+      if (norm('${r['trackName'] ?? ''}') == t && artistOk(r)) return r;
+    }
+    for (final r in results) {
+      final rt = norm('${r['trackName'] ?? ''}');
+      if (rt.isNotEmpty && (rt.contains(t) || t.contains(rt)) && artistOk(r)) return r;
+    }
+    return null; // nothing that fits: better the note than a wrong cover
+  }
+
+  Future<Uint8List> _get(Uri uri) async {
     final c = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     try {
       final req = await c.getUrl(uri);
       final res = await req.close().timeout(const Duration(seconds: 10));
-      if (res.statusCode != 200) return null;
+      if (res.statusCode != 200) throw HttpException('HTTP ${res.statusCode}', uri: uri);
       final b = BytesBuilder(copy: false);
       await for (final chunk in res.timeout(const Duration(seconds: 15))) {
         b.add(chunk);

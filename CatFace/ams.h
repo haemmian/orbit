@@ -27,6 +27,13 @@ enum : uint8_t { TRACK_ARTIST = 0, TRACK_ALBUM = 1, TRACK_TITLE = 2 };
 enum : uint8_t { CMD_PLAY = 0, CMD_PAUSE = 1, CMD_TOGGLE = 2, CMD_NEXT = 3, CMD_PREVIOUS = 4 };
 
 TaskHandle_t task = nullptr;
+// Wakes the task. NOT the task's own notification: NimBLE waits for its replies
+// with that notification (NimBLEUtils::taskWait), so a xTaskNotifyGive() from
+// here woke a pending discovery early, its stack data went away, and the reply
+// that came a moment later crashed in characteristicDiscCB (24 Dec, a second
+// "unlocked" while the iPhone was pairing).
+SemaphoreHandle_t wake = nullptr;
+volatile uint16_t busyHandle = 0xffff;   // setup() runs for this link right now
 volatile uint16_t wantHandle = 0xffff;   // set by setupOn(), taken by the task
 volatile uint16_t activeHandle = 0xffff; // iPhone with AMS subscribed
 volatile int8_t wantCommand = -1;        // button press waiting for the task
@@ -63,11 +70,24 @@ bool encrypted(uint16_t h) {
   return info.getConnHandle() == h && info.isEncrypted();
 }
 
+bool connected(uint16_t h) {
+  NimBLEServer* s = NimBLEDevice::getServer();
+  return s && s->getPeerInfoByHandle(h).getConnHandle() == h;
+}
+
 void setup(uint16_t h) {
+  // NimBLE's server has ONE client object, and getClient() throws away what it
+  // found on the last phone. So never while another iPhone is in use: that
+  // would pull the media service out from under it.
+  if (activeHandle != 0xffff && connected(activeHandle)) {
+    Serial.printf("ams: link %u skipped, link %u already has the iPhone\n", h, activeHandle);
+    return;
+  }
   NimBLEServer* server = NimBLEDevice::getServer();
-  NimBLEClient* client = server ? server->getClient(h) : nullptr;
+  NimBLEClient* client = server && connected(h) ? server->getClient(h) : nullptr;
   if (!client) return;
   NimBLERemoteService* svc = client->getService(SERVICE);
+  if (!connected(h)) { Serial.println("ams: phone gone while looking"); return; }
   if (!svc) { Serial.println("ams: not an iPhone (no media service)"); return; }
   Serial.println("ams: iPhone found, pairing");
   // The iPhone shows "Pair with Orbit-Cat?" the first time. Give it time.
@@ -80,8 +100,10 @@ void setup(uint16_t h) {
     if (!encrypted(h)) { Serial.println("ams: not paired"); return; }
   }
   NimBLERemoteCharacteristic* eu = svc->getCharacteristic(ENTITY_UPDATE);
+  if (!connected(h)) { Serial.println("ams: phone gone while looking"); return; }
   NimBLERemoteCharacteristic* rc = svc->getCharacteristic(REMOTE_COMMAND);
-  if (!eu || !rc) return;
+  if (!connected(h)) { Serial.println("ams: phone gone while looking"); return; }
+  if (!eu || !rc) { Serial.println("ams: media service incomplete"); return; }
   if (!eu->subscribe(true, onEntityUpdate)) { Serial.println("ams: subscribe failed"); return; }
   const uint8_t track[] = {ENTITY_TRACK, TRACK_ARTIST, TRACK_TITLE};
   const uint8_t player[] = {ENTITY_PLAYER, PLAYER_PLAYBACK_INFO};
@@ -95,10 +117,14 @@ void setup(uint16_t h) {
 
 void taskMain(void*) {
   for (;;) {
-    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    xSemaphoreTake(wake, portMAX_DELAY);
     uint16_t h = wantHandle;
     wantHandle = 0xffff;
-    if (h != 0xffff && activeHandle != h) setup(h);
+    if (h != 0xffff && activeHandle != h) {
+      busyHandle = h;
+      setup(h);
+      busyHandle = 0xffff;
+    }
     int8_t c = wantCommand;
     wantCommand = -1;
     NimBLERemoteCharacteristic* rc = remoteCommand;
@@ -113,14 +139,16 @@ void begin() {
   // Bond (remember the iPhone), "just works" pairing: Orbit has no keyboard.
   NimBLEDevice::setSecurityAuth(true, false, true);
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
+  wake = xSemaphoreCreateBinary();
+  if (!wake) return;
   xTaskCreatePinnedToCore(taskMain, "ams", 6144, nullptr, 1, &task, 0);
 }
 
 // A phone typed the PIN on this connection: see if it is an iPhone.
 void setupOn(uint16_t h) {
-  if (!task || h == activeHandle) return;
+  if (!task || h == activeHandle || h == busyHandle) return;   // already on it (a second unlock)
   wantHandle = h;
-  xTaskNotifyGive(task);
+  xSemaphoreGive(wake);
 }
 
 // From the Bluetooth task when a connection closes.
@@ -148,7 +176,7 @@ void poll() {
 void press(music::Button b) {
   if (!active() || !task) return;
   wantCommand = b == music::BACK ? CMD_PREVIOUS : b == music::SKIP ? CMD_NEXT : CMD_TOGGLE;
-  xTaskNotifyGive(task);
+  xSemaphoreGive(wake);
 }
 
 }  // namespace ams

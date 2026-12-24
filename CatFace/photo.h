@@ -162,27 +162,32 @@ bool takeChanged() {
   return c;
 }
 
-// Turn the photo on. dt in seconds; (gx, gy) is gravity on the face, for "upright".
-// Returns true when the angle changed enough to be worth a new frame.
-bool turn(float dt, float gx, float gy) {
-  static float drawnAngle = 1e9f;
-  if (spin >= cat::SPIN_SLOW && spin <= cat::SPIN_FAST) {
-    angle += cat::SPIN_RAD_S[spin] * dt;
-    if (angle > 6.2831853f) angle -= 6.2831853f;
-  } else if (spin == cat::SPIN_UPRIGHT) {
+// Turn a picture on (the photo, and the song cover too). dt in seconds;
+// (gx, gy) is gravity on the face, for "upright". Returns true when the angle
+// changed enough to be worth a new frame.
+bool turnAngle(uint8_t mode, float& ang, float& drawnAngle, float dt, float gx, float gy) {
+  if (mode >= cat::SPIN_SLOW && mode <= cat::SPIN_FAST) {
+    ang += cat::SPIN_RAD_S[mode] * dt;
+    if (ang > 6.2831853f) ang -= 6.2831853f;
+  } else if (mode == cat::SPIN_UPRIGHT) {
     // The picture's "down" follows gravity, so it stays upright however Orbit hangs.
     // Lying flat (little gravity in the screen's plane): keep the last angle.
     if (gx * gx + gy * gy > 0.09f) {
       float want = atan2f(-gx, gy);
-      float d = want - angle;
+      float d = want - ang;
       while (d > 3.14159265f) d -= 6.2831853f;
       while (d < -3.14159265f) d += 6.2831853f;
-      angle += d * fminf(1.f, dt * 6.f);   // smooth, a little lag like the eyes
+      ang += d * fminf(1.f, dt * 6.f);   // smooth, a little lag like the eyes
     }
   }
-  float diff = fabsf(angle - drawnAngle);
-  if (diff > 0.0005f) { drawnAngle = angle; return true; }   // ~0.1 px at the rim
+  float diff = fabsf(ang - drawnAngle);
+  if (diff > 0.0005f) { drawnAngle = ang; return true; }   // ~0.1 px at the rim
   return false;
+}
+
+bool turn(float dt, float gx, float gy) {
+  static float drawnAngle = 1e9f;
+  return turnAngle(spin, angle, drawnAngle, dt, gx, gy);
 }
 
 }  // namespace photo

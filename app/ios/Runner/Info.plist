@@ -4,6 +4,12 @@
 <dict>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Orbit lets you choose a photo to show on your Orbit. It stays on your phone and Orbit.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<!-- Orbit asks for a song cover while the music app is in front: the
+		     Orbit app must wake up for that Bluetooth message -->
+		<string>bluetooth-central</string>
+	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Orbit uses Bluetooth to talk to your Orbit cat.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>

@@ -58,6 +58,7 @@ class OrbitStatus {
   final int spin; // 0..4, see spinLabels
   final String? photoError; // why the last photo did not arrive
   final int musicShow; // 0..3, see musicShowLabels; -1 = this Orbit has no such setting
+  final int musicSpin; // 0..4 like spin, how the song cover moves; -1 = not on this Orbit
 
   const OrbitStatus({
     this.authed = false,
@@ -80,6 +81,7 @@ class OrbitStatus {
     this.spin = 1,
     this.photoError,
     this.musicShow = -1,
+    this.musicSpin = -1,
   });
 
   factory OrbitStatus.fromJson(Map<String, dynamic> j) {
@@ -105,6 +107,7 @@ class OrbitStatus {
       spin: i('spin', 1).clamp(0, 4),
       photoError: j['phoerr'] as String?,
       musicShow: i('musicshow', -1).clamp(-1, 3),
+      musicSpin: i('mspin', -1).clamp(-1, 4),
     );
   }
 
@@ -157,6 +160,7 @@ class Cmd {
   static String spin(int i) => 'spin=$i';
   static const removePhoto = 'photo=0';
   static String musicShow(int i) => 'musicshow=$i';
+  static String musicSpin(int i) => 'mspin=$i';
 }
 
 /// Update progress from a STATUS message (keys ota, got, otaerr).

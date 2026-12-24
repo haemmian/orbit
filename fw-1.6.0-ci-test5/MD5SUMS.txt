@@ -1,0 +1,6 @@
+4b27fdfaf0f797bf68d152e4d38f6677  CatFace.ino.bin
+60777af9f2fc19aac4b35b463031d29f  CatFace.ino.elf
+e5a10940051b8a0d97d869f03dab0f85  CatFace.ino.merged.bin
+ec2ff95bed432f31bb4a1609e65d0491  SHA256SUMS.txt
+bdecabce42c03074caecfa02de5043cc  orbit-unsigned.ipa
+f8f995f8da0c4550db40840a5b684120  orbit.apk

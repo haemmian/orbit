@@ -49,6 +49,9 @@ constexpr uint32_t FAST_ADV_MS = 20000;
 const char* OTA_UUID = "4f520004-3508-4858-912b-5322d6695a8f";   // firmware bytes
 constexpr uint32_t NOTIFY_EVERY_MS = 5000;
 constexpr int MAX_LINKS = 3;
+// The code screen shows at most this long per app connection. After that the
+// cat comes back and Orbit sleeps as usual, even if the phone stays connected.
+constexpr uint32_t CODE_MAX_MS = 60000;
 
 NimBLEServer* server = nullptr;
 NimBLECharacteristic* statusChr = nullptr;
@@ -70,8 +73,10 @@ Link links[MAX_LINKS];
 // The app showed up on this connection (Bluetooth task).
 void appSeen(uint16_t h) {
   portENTER_CRITICAL(&mux);
-  for (auto& l : links) if (l.handle == h && !l.appSince) l.appSince = millis() | 1;
+  bool first = false;
+  for (auto& l : links) if (l.handle == h && !l.appSince) { l.appSince = millis() | 1; first = true; }
   portEXIT_CRITICAL(&mux);
+  if (first) Serial.printf("ble: app on link %u\n", h);
 }
 char statusJson[360] = "{}";   // last authorised status, built on the main loop
 
@@ -107,11 +112,14 @@ class ServerCb : public NimBLEServerCallbacks {
     portENTER_CRITICAL(&mux);
     for (auto& l : links) if (l.handle == 0xffff) { l = Link(); l.handle = info.getConnHandle(); l.since = millis(); break; }
     portEXIT_CRITICAL(&mux);
+    Serial.printf("ble: connect link %u (%s%s)\n", info.getConnHandle(), info.getAddress().toString().c_str(),
+                  info.isBonded() ? ", paired" : "");
     // Relaxed connection interval (30-60 ms): plenty for settings, low power
     s->updateConnParams(info.getConnHandle(), 24, 48, 0, 400);
     if (s->getConnectedCount() < MAX_LINKS && advertising) NimBLEDevice::startAdvertising();
   }
-  void onDisconnect(NimBLEServer*, NimBLEConnInfo& info, int) override {
+  void onDisconnect(NimBLEServer*, NimBLEConnInfo& info, int reason) override {
+    Serial.printf("ble: disconnect link %u (reason 0x%x)\n", info.getConnHandle(), reason);
     ota::onDisconnect(info.getConnHandle());
     portENTER_CRITICAL(&mux);
     if (Link* l = findLink(info.getConnHandle())) *l = Link();
@@ -271,6 +279,7 @@ void runCommand(const Cmd& cmd) {
       err = "pin";
       if (++wrongTries >= 5) { wrongTries = 0; lockUntil = millis() + 30000; err = "wait"; }
     } else { ok = true; wrongTries = 0; if (!quiet) unlockedFlag = true; ams::setupOn(cmd.handle); }
+    Serial.printf("ble: link %u %s\n", cmd.handle, ok ? "unlocked" : err);
     portENTER_CRITICAL(&mux);
     if ((l = findLink(cmd.handle))) { l->authed = ok; l->err = err; }
     portEXIT_CRITICAL(&mux);
@@ -390,7 +399,7 @@ bool waitingForCode(uint32_t afterMs = 1500) {
   uint32_t now = millis();
   portENTER_CRITICAL(&mux);
   for (auto& l : links)
-    if (l.handle != 0xffff && !l.authed && l.appSince && now - l.appSince > afterMs) w = true;
+    if (l.handle != 0xffff && !l.authed && l.appSince && now - l.appSince > afterMs && now - l.appSince < CODE_MAX_MS) w = true;
   portEXIT_CRITICAL(&mux);
   return w;
 }

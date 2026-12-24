@@ -773,9 +773,11 @@ void loop() {
 
   // ---- A phone wants to connect: show the code to type, then a happy cat.
   // A phone waiting for the code also keeps Orbit awake meanwhile.
+  // Only for the Orbit app (not a paired phone on its own) and at most a minute
+  // per connection (ble::CODE_MAX_MS), so it can never keep Orbit awake for long.
   if (ble::waitingForCode()) {
-    if (screen != Screen::PhoneCode || now - screenSinceMs < 120000) lastActiveMs = now;   // not forever
-    if (screen != Screen::PhoneCode) goTo(Screen::PhoneCode, now);
+    lastActiveMs = now;
+    if (screen != Screen::PhoneCode) { Serial.println("code screen: the app waits for the code"); goTo(Screen::PhoneCode, now); }
   } else if (screen == Screen::PhoneCode) {
     goTo(home(), now);
   }

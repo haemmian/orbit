@@ -199,6 +199,12 @@ came (the app may have been asleep). After each cover Orbit notifies MUSIC
 `art=ok` or `art=bad` (pieces missing); on `art=bad` the app sends it again
 with every piece confirmed. The iPhone app has the `bluetooth-central`
 background mode, so it wakes up for `need=art` while the music app is in front.
+Because Orbit drops the link whenever its screen goes dark, the iPhone app
+leaves a standing connect request with iOS (`connect(autoConnect: true)`, no
+timeout): iOS reconnects when Orbit wakes and wakes the app for it, and the app
+asks iOS for extra background time (`orbit/background` channel) while it looks
+a cover up and sends it. This works while the app is open or in the background,
+not after it was swiped away (iOS then never wakes it on purpose).
 If pairing gets stuck after reflashing Orbit, forget Orbit-Cat in the
 iPhone's Bluetooth settings and connect again.
 

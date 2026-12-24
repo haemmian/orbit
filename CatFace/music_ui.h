@@ -8,7 +8,13 @@
 // Pure C++ like face.h and ui.h, so tools/preview_cat.cpp can render it on a PC.
 #pragma once
 #include "ui.h"
-#include "photo_ui.h"   // drawPhoto: the full-screen cover uses the same fast path
+#include "photo_ui.h"
+#include <algorithm>
+#include <cstring>
+#include <cstdlib>
+#ifdef ESP_PLATFORM
+#include <esp_heap_caps.h>
+#endif   // drawPhoto: the full-screen cover uses the same fast path
 
 namespace cat {
 
@@ -28,7 +34,43 @@ struct MusicView {
   const uint16_t* art = nullptr;   // COVER_N x COVER_N RGB565, or nullptr (a note is drawn)
   bool linked = true;              // a phone is connected (buttons work)
   int pressed = -1;                // 0 back, 1 play/pause, 2 skip
+  uint32_t artKey = 0;             // changes when a new cover lands in the same buffer
+  float buttons = 1.f;             // 0..1: the buttons fade out a while after the last tap
 };
+
+// The music page without its buttons, kept from the last time it was drawn:
+// cover, dark fade and text take ~150 ms to draw, a copy takes a few ms. So
+// the buttons can fade smoothly and a press redraws fast. Screen rows, 466 x 466.
+struct MusicBack {
+  uint16_t* px = nullptr;
+  uint32_t key = 0;                // what the copy shows (0 = nothing)
+  uint32_t fill = 0;               // key the rows below are being filled for
+  uint8_t rowOk[N] = {};           // rows already copied for `fill`
+  int rowsOk = 0;
+};
+inline MusicBack musicBack;
+
+inline uint32_t fnv(uint32_t h, const char* s) {
+  for (; s && *s; s++) h = (h ^ (uint8_t)*s) * 16777619u;
+  return h;
+}
+inline uint32_t musicBackKey(const MusicView& m, int rot) {
+  uint32_t h = 2166136261u;
+  h = fnv(h, m.title);
+  h = (h ^ 0x1f) * 16777619u;
+  h = fnv(h, m.artist);
+  h = (h ^ (m.art ? m.artKey * 2654435761u + 1 : 7)) * 16777619u;
+  h = (h ^ (uint32_t)(m.linked * 2 + (rot & 3) * 4)) * 16777619u;
+  return h ? h : 1;
+}
+
+inline uint16_t* musicBackAlloc() {
+#ifdef ESP_PLATFORM
+  return (uint16_t*)heap_caps_malloc(N * N * 2, MALLOC_CAP_SPIRAM);   // 424 KB in PSRAM
+#else
+  return (uint16_t*)malloc(N * N * 2);
+#endif
+}
 
 // 0 = back, 1 = play/pause, 2 = skip, -1 = none
 inline int musicHit(float x, float y) {
@@ -144,7 +186,7 @@ void drawMusicButtons(Pen<G>& p, const Colors& k, const MusicView& m, bool overC
 }
 
 template <class G>
-void drawMusic(Pen<G>& p, const Colors& k, const MusicView& m) {
+void drawMusicBack(Pen<G>& p, const Colors& k, const MusicView& m) {
   char buf[96];
   if (m.art) {
     // Cover over the whole screen, a dark fade behind the text and buttons
@@ -156,7 +198,6 @@ void drawMusic(Pen<G>& p, const Colors& k, const MusicView& m) {
     shadowText(p, LABEL, buf, CX, MUSIC_COVER_TITLE_Y, k.white, k.bg);
     fitText(LABEL, m.artist ? m.artist : "", buf, sizeof buf, 290);
     shadowText(p, LABEL, buf, CX, MUSIC_COVER_TITLE_Y + 33, rgb(215, 214, 208), k.bg);
-    drawMusicButtons(p, k, m, true);
     if (!m.linked) shadowText(p, LABEL, "connecting...", CX, 14, k.white, k.bg);
     return;
   }
@@ -173,8 +214,51 @@ void drawMusic(Pen<G>& p, const Colors& k, const MusicView& m) {
   drawText(p, LABEL, buf, CX, MUSIC_TITLE_Y, k.white);
   fitText(LABEL, m.artist ? m.artist : "", buf, sizeof buf, 300);
   drawText(p, LABEL, buf, CX, MUSIC_ARTIST_Y, k.whisker);
-  drawMusicButtons(p, k, m, false);
   if (!m.linked) drawText(p, LABEL, "connecting...", CX, 10, k.whisker);
+}
+
+// The music page: the background from the kept copy when it still shows the
+// same thing, then the buttons, mixed in by m.buttons (0 = gone, 1 = solid).
+template <class G>
+void drawMusic(Pen<G>& p, const Colors& k, const MusicView& m) {
+  MusicBack& b = musicBack;
+  if (!b.px) b.px = musicBackAlloc();
+  const uint32_t key = musicBackKey(m, p.rot);
+  if (b.px && b.key == key) {
+    for (int y = p.y0; y < p.y1; y++) memcpy(p.row(y), b.px + y * N, N * 2);
+  } else {
+    drawMusicBack(p, k, m);
+    if (b.px) {
+      if (b.fill != key) { b.fill = key; b.key = 0; memset(b.rowOk, 0, sizeof b.rowOk); b.rowsOk = 0; }
+      for (int y = p.y0; y < p.y1; y++)
+        if (!b.rowOk[y]) { memcpy(b.px + y * N, p.row(y), N * 2); b.rowOk[y] = 1; b.rowsOk++; }
+      if (b.rowsOk >= N) b.key = key;
+    }
+  }
+  const float a = m.buttons;
+  if (a <= 0.02f) return;
+  const bool over = m.art != nullptr;
+  if (a >= 0.98f || !b.px) { if (a >= 0.5f) drawMusicButtons(p, k, m, over); return; }
+  drawMusicButtons(p, k, m, over);
+  // Fading: mix each button pixel back towards the page behind it.
+  int x0 = N, x1 = 0, y0 = N, y1 = 0;
+  for (int i = 0; i < 2; i++)
+    for (int j = 0; j < 2; j++) {
+      float sx, sy;
+      p.map(CX + (i ? 1 : -1) * (MUSIC_BTN_DX + 50), MUSIC_BTN_Y + (j ? 1 : -1) * 52, sx, sy);
+      x0 = std::min(x0, (int)sx); x1 = std::max(x1, (int)sx + 1); y0 = std::min(y0, (int)sy); y1 = std::max(y1, (int)sy + 1);
+    }
+  x0 = std::max(x0, 0); x1 = std::min(x1, N - 1); y0 = std::max(y0, p.y0); y1 = std::min(y1, p.y1 - 1);
+  for (int y = y0; y <= y1; y++) {
+    uint16_t* row = p.row(y);
+    const uint16_t* back = b.px + y * N;
+    for (int x = x0; x <= x1; x++) {
+      if (row[x] == back[x]) continue;
+      uint16_t d = back[x];
+      Pen<G>::mix(d, row[x], a);
+      row[x] = d;
+    }
+  }
 }
 
 }  // namespace cat

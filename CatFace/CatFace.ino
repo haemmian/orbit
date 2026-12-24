@@ -132,6 +132,16 @@ enum class Screen { Face, Watch, Status, PhoneCode, Updating, Music, Photo };
 Screen screen = Screen::Face;
 uint32_t screenSinceMs = 0, lastTouchUiMs = 0;
 uint32_t musicShownMs = 0;           // music screen: when it last came up or was touched
+// The back/play/skip buttons fade out 5 s after the page came up or the last tap;
+// the title stays. A tap brings them back (without pressing one).
+constexpr uint32_t MUSIC_BTN_SHOW_MS = 5000, MUSIC_BTN_FADE_MS = 400;
+uint32_t musicBtnMs = 0;
+float musicButtons(uint32_t now) {
+  const uint32_t t = now - musicBtnMs;
+  if (t <= MUSIC_BTN_SHOW_MS) return 1.f;
+  if (t >= MUSIC_BTN_SHOW_MS + MUSIC_BTN_FADE_MS) return 0.f;
+  return 1.f - (float)(t - MUSIC_BTN_SHOW_MS) / MUSIC_BTN_FADE_MS;
+}
 bool musicWhenDark = false;          // a song was playing when the screen went dark
 bool photoPinned = false;            // the photo is "home": Orbit comes back to it
 char slideDir = 0;                   // a swipe page change waiting to slide in ('L' 'R' 'U' 'D')
@@ -361,7 +371,7 @@ void wakeUp(uint32_t now) {
     screen = home();
     // A song was on when it went dark: show it again (the phone sends news in a
     // moment). The pinned photo wins: it comes back as it was.
-    if (!photoPinned && musicWhenDark && music::known()) { screen = Screen::Music; musicShownMs = now; musicDirty = true; }
+    if (!photoPinned && musicWhenDark && music::known()) { screen = Screen::Music; musicShownMs = musicBtnMs = now; musicDirty = true; }
     screenSinceMs = now;
     ble::start();
   }
@@ -378,7 +388,7 @@ void goTo(Screen sc, uint32_t now, char dir = 0) {
   screenSinceMs = now;
   pressed = -1;
   if (sc == Screen::Photo) photoPinned = true;
-  if (sc == Screen::Music) { musicShownMs = now; musicDirty = true; }
+  if (sc == Screen::Music) { musicShownMs = musicBtnMs = now; musicDirty = true; }
   Serial.printf("screen %d\n", (int)sc);
 }
 
@@ -513,6 +523,13 @@ void onTap(float x, float y, uint32_t now) {
       if (hit >= 0) { saveSettings(); gfx->setBrightness(brightness()); }
       break;
     case Screen::Music:
+      if (musicButtons(now) < 0.5f) {   // buttons hidden: this tap only brings them back
+        musicBtnMs = now;
+        musicShownMs = now;
+        musicDirty = true;
+        break;
+      }
+      musicBtnMs = now;
       hit = cat::musicHit(x, y);
       if (hit >= 0) {
         ble::musicButton((music::Button)hit);
@@ -693,7 +710,7 @@ void loop() {
         (screen == Screen::Face || screen == Screen::Watch || screen == Screen::Music ||
          screen == Screen::Photo)) {   // over the photo too; it comes back afterwards
       goTo(Screen::Music, now);
-      musicShownMs = now;
+      musicShownMs = musicBtnMs = now;   // a new song shows its buttons again
       lastActiveMs = now;   // wakes a sleepy cat, the screen stays on meanwhile
     }
     if ((ev & music::STOPPED) && screen == Screen::Music) goTo(home(), now);
@@ -900,6 +917,10 @@ void loop() {
     mv.art = music::cover();
     mv.linked = music::linked();
     mv.pressed = pressed;
+    mv.artKey = music::artKeyShown;
+    mv.buttons = musicButtons(now);
+    static float drawnButtons = 1.f;
+    if (mv.buttons != drawnButtons) { drawnButtons = mv.buttons; musicDirty = true; }   // fading: every frame
     static uint32_t drawnMs = 0;
     static bool wasLinked = true;
     if (mv.linked != wasLinked) { wasLinked = mv.linked; musicDirty = true; }

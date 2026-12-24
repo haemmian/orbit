@@ -4,6 +4,7 @@ import 'dart:io' show Platform;
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:universal_ble/universal_ble.dart';
 
@@ -56,6 +57,21 @@ class OrbitLink extends ChangeNotifier {
   Timer? _scanTimer, _retryTimer;
   String? _savedId, _savedPin;
   bool _userDisconnected = false;
+
+  // ---- iPhone in the background ----
+  // Orbit turns Bluetooth off while its screen is dark, so the link drops all
+  // the time. A timer can't bring it back while the app sleeps in the
+  // background, so on the iPhone we leave a standing "connect when you see
+  // it" request with iOS (no timeout, costs the phone next to nothing). iOS
+  // connects as soon as Orbit wakes and wakes the app for it
+  // (UIBackgroundModes bluetooth-central), even if it was asleep.
+  // Not possible after the app is swiped away: iOS drops it on purpose then.
+  bool _standing = false;
+  StreamSubscription? _standbySub;
+  String? _standbyId;
+  DateTime? _standbyAt;
+  static const _bg = MethodChannel('orbit/background');
+  static bool get _ios => !kIsWeb && Platform.isIOS;
   bool _clockSent = false; // the clock is set once per connection, by itself
 
   static const _kDevice = 'orbit.device';
@@ -71,7 +87,10 @@ class OrbitLink extends ChangeNotifier {
     final a = await UniversalBle.getBluetoothAvailabilityState();
     _onAvailability(a);
     // Start looking right away, so nobody has to press a button.
-    if (a == AvailabilityState.poweredOn) findOrbit();
+    if (a == AvailabilityState.poweredOn) {
+      _standby();
+      findOrbit();
+    }
   }
 
   bool get hasSavedOrbit => _savedId != null;
@@ -81,11 +100,13 @@ class OrbitLink extends ChangeNotifier {
       if (state == LinkState.bluetoothOff) {
         message = null;
         _set(LinkState.idle);
+        _standby();
         findOrbit();
       }
     } else if (a == AvailabilityState.poweredOff ||
         a == AvailabilityState.unauthorized ||
         a == AvailabilityState.unsupported) {
+      _standing = false;
       _cleanupLink();
       message = a == AvailabilityState.unauthorized
           ? 'Allow Bluetooth for Orbit in your phone settings.'
@@ -154,10 +175,12 @@ class OrbitLink extends ChangeNotifier {
 
   // ---- connecting ------------------------------------------------------------
 
-  Future<void> connect(BleDevice d) async {
+  /// [already]: iOS connected it by itself (standing request), skip connecting.
+  Future<void> connect(BleDevice d, {bool already = false}) async {
     if (state == LinkState.connecting || state == LinkState.needPin || state == LinkState.ready) {
       return;
     }
+    final bgTask = await _beginBackground('connect');
     await _stopScan();
     _retryTimer?.cancel();
     _device = d;
@@ -168,7 +191,7 @@ class OrbitLink extends ChangeNotifier {
       _connSub = d.connectionStream.listen((connected) {
         if (!connected) _onLost();
       });
-      await d.connect(timeout: const Duration(seconds: 15));
+      if (!already) await d.connect(timeout: const Duration(seconds: 15));
       await d.discoverServices();
       if (!kIsWeb && Platform.isAndroid) {
         try {
@@ -223,7 +246,57 @@ class OrbitLink extends ChangeNotifier {
       _cleanupLink();
       _set(LinkState.idle);
       _scheduleRetry();
+    } finally {
+      _endBackground(bgTask);
     }
+  }
+
+  /// iPhone: leave a standing connect request with iOS for the saved Orbit.
+  void _standby() {
+    if (!_ios || _savedId == null || _userDisconnected) return;
+    final id = _savedId!;
+    if (_standbyId != id) {
+      _standbySub?.cancel();
+      _standbyId = id;
+      _standbySub = UniversalBle.connectionStream(id).listen((connected) {
+        if (connected) {
+          _standing = false;
+          // iOS found Orbit by itself (maybe while the app slept): set the link up
+          if (state == LinkState.idle || state == LinkState.scanning) {
+            debugPrint('orbit link: iOS connected Orbit by itself');
+            connect(BleDevice(deviceId: id, name: 'Orbit-Cat'), already: true);
+          }
+        } else {
+          Future.microtask(_standby); // link dropped (Orbit went dark): ask again at once
+        }
+      });
+    }
+    if (_standing) return;
+    // never a tight loop if iOS refuses straight away
+    final now = DateTime.now();
+    if (_standbyAt != null && now.difference(_standbyAt!) < const Duration(seconds: 2)) return;
+    _standbyAt = now;
+    _standing = true;
+    debugPrint('orbit link: standing connect request with iOS');
+    UniversalBle.connect(id, autoConnect: true, timeout: const Duration(days: 30)).catchError((e) {
+      _standing = false;
+    });
+  }
+
+  /// Asks iOS for up to ~30 s more time in the background, so a cover found
+  /// while the app sleeps still gets looked up and sent. No-op elsewhere.
+  Future<int?> _beginBackground(String why) async {
+    if (!_ios) return null;
+    try {
+      return await _bg.invokeMethod<int>('begin', why);
+    } catch (_) {
+      return null; // an app without the native part
+    }
+  }
+
+  void _endBackground(int? id) {
+    if (id == null) return;
+    _bg.invokeMethod('end', id).catchError((_) {});
   }
 
   void _onLost() {
@@ -242,6 +315,7 @@ class OrbitLink extends ChangeNotifier {
             : null;
     _set(LinkState.idle);
     _statusTick.add(null); // a running update notices at once
+    _standby();
     _scheduleRetry();
   }
 
@@ -266,6 +340,7 @@ class OrbitLink extends ChangeNotifier {
 
   Future<void> disconnect() async {
     _userDisconnected = true;
+    _standing = false;
     _retryTimer?.cancel();
     await _stopScan();
     final d = _device;
@@ -365,48 +440,86 @@ class OrbitLink extends ChangeNotifier {
   Future<void> setSpin(int i) => _send(Cmd.spin(i));
   Future<void> removePhoto() => _send(Cmd.removePhoto);
   Future<void> setMusicShow(int i) => _send(Cmd.musicShow(i));
+  Future<void> setMusicSpin(int i) => _send(Cmd.musicSpin(i));
 
   // ---- song covers (iPhone) ------------------------------------------------------
 
   /// "need=art\nt=<title>\na=<artist>" from Orbit: find the cover, send it.
+  /// Orbit asks a few times per song (the app may have been asleep), and says
+  /// "art=ok" / "art=bad" after each cover.
   void _onMusicBytes(Uint8List bytes) async {
     final text = utf8.decode(bytes, allowMalformed: true);
+    if (text.startsWith('art=')) {
+      final w = _artWait;
+      _artWait = null;
+      if (w != null && !w.isCompleted) w.complete(text.startsWith('art=ok'));
+      return;
+    }
     if (!text.startsWith('need=art')) return;
     String title = '', artist = '';
     for (final line in text.split('\n')) {
       if (line.startsWith('t=')) title = line.substring(2);
       if (line.startsWith('a=')) artist = line.substring(2);
     }
+    debugPrint('orbit cover: Orbit asks for "$title" by "$artist"');
     if (title.isEmpty || _sendingCover || sendingPhoto) return;
     _sendingCover = true;
+    final bgTask = await _beginBackground('cover');
     try {
       final jpg = await _covers.find(title, artist);
-      if (jpg != null && state == LinkState.ready) await _sendCover(jpg, title);
-    } catch (_) {
-      // no cover this time; Orbit keeps its note picture
+      if (state != LinkState.ready) return;
+      if (jpg == null) {
+        debugPrint('orbit cover: none found');
+        await _music?.write(utf8.encode('c=0\nf=$title'), withResponse: true); // stop asking
+        return;
+      }
+      debugPrint('orbit cover: found, ${jpg.length} bytes, sending');
+      var ok = await _sendCover(jpg, careful: false);
+      if (ok == false && state == LinkState.ready) ok = await _sendCover(jpg, careful: true);
+      debugPrint('orbit cover: Orbit says ${ok == null ? "nothing" : ok ? "ok" : "broken"}');
+      // null: an Orbit that doesn't answer "art=" yet; tell it anyway
+      if (ok != false) await _music?.write(utf8.encode('c=$_lastCoverKey\nf=$title'), withResponse: true);
+    } catch (e) {
+      // offline, or the link went away: Orbit asks again in a moment
+      debugPrint('orbit cover: failed: $e');
+      try {
+        await _music?.write(utf8.encode('c=x\nf=$title'), withResponse: true); // for Orbit's log
+      } catch (_) {}
     } finally {
       _sendingCover = false;
+      _endBackground(bgTask);
     }
   }
 
-  Future<void> _sendCover(Uint8List jpg, String title) async {
-    final art = _art, music = _music;
-    if (art == null || music == null) return;
+  Completer<bool>? _artWait;
+  int _lastCoverKey = 0;
+
+  /// Sends the cover to ART. true = Orbit decoded it, false = it arrived
+  /// broken, null = no answer (an older Orbit, or the link went away).
+  Future<bool?> _sendCover(Uint8List jpg, {required bool careful}) async {
+    final art = _art;
+    if (art == null) return null;
     // iPhones pick their own MTU (usually 185): small pieces always fit
     const piece = 170;
     final key = 1 + Random().nextInt(0x7ffffffe);
+    _lastCoverKey = key;
     Uint8List le(int v) => Uint8List.fromList([v & 255, (v >> 8) & 255, (v >> 16) & 255, (v >> 24) & 255]);
+    final wait = _artWait = Completer<bool>();
     await art.write(Uint8List.fromList([0x42, ...le(key), ...le(jpg.length)]), withResponse: true); // 'B'
     var n = 0;
     for (var off = 0; off < jpg.length; off += piece) {
-      if (state != LinkState.ready || sendingPhoto) return;
+      if (state != LinkState.ready || sendingPhoto) return null;
       final end = min(off + piece, jpg.length);
-      // Every 16th piece waits for Orbit's answer, so the phone never runs ahead.
-      await art.write(Uint8List.fromList([0x44, ...le(off), ...jpg.sublist(off, end)]), withResponse: ++n % 16 == 0);
+      // Every 8th piece (careful: every piece) waits for Orbit, so the phone never runs ahead.
+      await art.write(Uint8List.fromList([0x44, ...le(off), ...jpg.sublist(off, end)]),
+          withResponse: careful || ++n % 8 == 0);
     }
     await art.write(Uint8List.fromList([0x45, ...le(key)]), withResponse: true); // 'E'
-    // Tell Orbit which song it belongs to (it ignores it if the song changed meanwhile)
-    await music.write(utf8.encode('c=$key\nf=$title'), withResponse: true);
+    try {
+      return await wait.future.timeout(const Duration(seconds: 5));
+    } on TimeoutException {
+      return null;
+    }
   }
 
   // ---- photo ---------------------------------------------------------------------
@@ -670,6 +783,7 @@ class OrbitLink extends ChangeNotifier {
   @override
   void dispose() {
     _availSub?.cancel();
+    _standbySub?.cancel();
     _scanTimer?.cancel();
     _retryTimer?.cancel();
     _scanSub?.cancel();

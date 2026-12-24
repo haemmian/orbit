@@ -443,6 +443,9 @@ void loop() {
     uint16_t h = music::sourceHandle;
     if (musicChr && h != 0xffff && music::takeNeedArt(need, sizeof need))
       musicChr->notify((const uint8_t*)need, strlen(need), h);
+    // How the last cover went, so the iPhone app can send it again carefully
+    if (const char* r = music::takeArtResult())
+      if (musicChr && h != 0xffff) musicChr->notify((const uint8_t*)r, strlen(r), h);
   }
 }
 

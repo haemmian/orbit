@@ -86,6 +86,15 @@ int main() {
       }
     MusicView mv; mv.title = "Last Christmas (Remastered)"; mv.artist = "Wham!"; mv.playing = true; mv.art = art;
     render("music", [&](Pen<Strip>& p) { drawMusic(p, k, mv); });
+    mv.buttons = 0.5f;
+    render("music_fading", [&](Pen<Strip>& p) { drawMusic(p, k, mv); });   // from the kept copy
+    mv.buttons = 0.f;
+    render("music_nobuttons", [&](Pen<Strip>& p) { drawMusic(p, k, mv); });
+    mv.turning = true; mv.angle = 0.6f; mv.buttons = 1.f;
+    render("music_turning", [&](Pen<Strip>& p) { drawMusic(p, k, mv); });
+    mv.buttons = 0.5f; mv.angle = 0.f;
+    render("music_turning_fading", [&](Pen<Strip>& p) { drawMusic(p, k, mv); });
+    mv.turning = false; mv.buttons = 1.f;
     MusicView m2; m2.title = "A very long song title that does not fit on one line"; m2.artist = "Some Artist";
     m2.linked = false; m2.pressed = -1;
     render("music_nocover", [&](Pen<Strip>& p) { drawMusic(p, k, m2); });

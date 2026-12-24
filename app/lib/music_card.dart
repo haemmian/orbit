@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'orbit_link.dart';
+import 'photo_page.dart' show SpinChoice;
 import 'protocol.dart';
 import 'style.dart';
 
@@ -83,6 +84,15 @@ class _MusicCardState extends State<MusicCard> with WidgetsBindingObserver {
             ]),
             const SizedBox(height: 4),
             const Text('Then the screen goes dark. Touch Orbit to see the song again.', style: small),
+            if (widget.link.status.musicSpin >= 0) ...[
+              const SizedBox(height: 12),
+              const Text('The cover moves', style: bold),
+              const SizedBox(height: 6),
+              SpinChoice(value: widget.link.status.musicSpin, onChanged: widget.link.setMusicSpin),
+              const SizedBox(height: 4),
+              const Text('The title and the buttons stay in place. A moving cover uses a little more battery.',
+                  style: small),
+            ],
           ]);
     if (!_android) {
       return SlantCard(
@@ -93,7 +103,8 @@ class _MusicCardState extends State<MusicCard> with WidgetsBindingObserver {
               style: bold),
           const SizedBox(height: 6),
           const Text('The first time, your iPhone asks to pair with Orbit-Cat. Tap Pair. '
-              'Keep this app open so Orbit finds the phone again after its screen was dark. '
+              'This app can stay in the background, but don\'t swipe it away, or Orbit '
+              'gets no covers until you open it again. '
               'The app finds the cover online from the song\'s title and artist.', style: small),
           showTime,
         ]),

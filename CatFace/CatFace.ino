@@ -69,6 +69,10 @@ const char* APP_PIN = "1020";            // PIN the phone app asks for once
 // Set in the app (musicshow, saved); see cat::MUSIC_SHOW_OPTIONS.
 uint8_t musicShow = 1;   // 1 minute
 uint32_t musicShowS() { return cat::MUSIC_SHOW_OPTIONS[musicShow]; }
+// How the song cover moves (app: mspin=0..4, as the photo's cat::SPIN_*). The
+// title and buttons stay put. Default still: turning needs PHOTO_CPU_MHZ.
+uint8_t musicSpin = cat::SPIN_STILL;
+float coverAngle = 0, coverDrawnAngle = 1e9f;
 // After waking up, the music screen waits this long for the phone to come
 // back; with no phone it goes back to the cat.
 constexpr uint32_t MUSIC_WAIT_PHONE_MS = 12000;
@@ -137,6 +141,16 @@ enum class Screen { Face, Watch, Status, PhoneCode, Updating, Music, Photo };
 Screen screen = Screen::Face;
 uint32_t screenSinceMs = 0, lastTouchUiMs = 0;
 uint32_t musicShownMs = 0;           // music screen: when it last came up or was touched
+// The back/play/skip buttons fade out 5 s after the page came up or the last tap;
+// the title stays. A tap brings them back (without pressing one).
+constexpr uint32_t MUSIC_BTN_SHOW_MS = 5000, MUSIC_BTN_FADE_MS = 400;
+uint32_t musicBtnMs = 0;
+float musicButtons(uint32_t now) {
+  const uint32_t t = now - musicBtnMs;
+  if (t <= MUSIC_BTN_SHOW_MS) return 1.f;
+  if (t >= MUSIC_BTN_SHOW_MS + MUSIC_BTN_FADE_MS) return 0.f;
+  return 1.f - (float)(t - MUSIC_BTN_SHOW_MS) / MUSIC_BTN_FADE_MS;
+}
 bool musicWhenDark = false;          // a song was playing when the screen went dark
 bool photoPinned = false;            // the photo is "home": Orbit comes back to it
 char slideDir = 0;                   // a swipe page change waiting to slide in ('L' 'R' 'U' 'D')
@@ -208,6 +222,7 @@ void loadSettings() {
     prefs.putInt("ver", 2);
   }
   musicShow = (uint8_t)constrain(prefs.getInt("mshow", musicShow), 0, 3);
+  musicSpin = (uint8_t)constrain(prefs.getInt("mspin", musicSpin), 0, 4);
   prefs.remove("wpass");   // old website's Wi-Fi password, no longer used
 }
 void saveSettings() {
@@ -404,7 +419,7 @@ void wakeUp(uint32_t now) {
     screen = home();
     // A song was on when it went dark: show it again (the phone sends news in a
     // moment). The pinned photo wins: it comes back as it was.
-    if (!photoPinned && musicWhenDark && music::known()) { screen = Screen::Music; musicShownMs = now; musicDirty = true; }
+    if (!photoPinned && musicWhenDark && music::known()) { screen = Screen::Music; musicShownMs = musicBtnMs = now; musicDirty = true; }
     screenSinceMs = now;
     ble::start();
   }
@@ -421,7 +436,7 @@ void goTo(Screen sc, uint32_t now, char dir = 0) {
   screenSinceMs = now;
   pressed = -1;
   if (sc == Screen::Photo) photoPinned = true;
-  if (sc == Screen::Music) { musicShownMs = now; musicDirty = true; }
+  if (sc == Screen::Music) { musicShownMs = musicBtnMs = now; musicDirty = true; }
   Serial.printf("screen %d\n", (int)sc);
 }
 
@@ -433,9 +448,9 @@ void appStatusJson(String& out) {
   char buf[256];
   snprintf(buf, sizeof buf,
            "{\"percent\":%d,\"charging\":%d,\"usb\":%d,\"mv\":%d,\"brightness\":%d,"
-           "\"sleep\":%d,\"hearing\":%d,\"time\":\"%s\",\"mood\":%d,\"fullin\":%d,\"musicshow\":%d}",
+           "\"sleep\":%d,\"hearing\":%d,\"time\":\"%s\",\"mood\":%d,\"fullin\":%d,\"musicshow\":%d,\"mspin\":%d}",
            battery.percent, battery.charging, battery.usb, battery.millivolts, settings.brightness,
-           settings.sleep, settings.hearing, tm, (int)mood, battery.fullInMin, musicShow);
+           settings.sleep, settings.hearing, tm, (int)mood, battery.fullInMin, musicShow, musicSpin);
   out = buf;
 }
 bool appSet(const String& key, int v) {
@@ -445,6 +460,13 @@ bool appSet(const String& key, int v) {
   else if (key == "musicshow") {   // how long a song stays on screen
     musicShow = (uint8_t)constrain(v, 0, 3);
     prefs.putInt("mshow", musicShow);
+    return true;
+  }
+  else if (key == "mspin") {   // how the song cover moves
+    musicSpin = (uint8_t)constrain(v, 0, 4);
+    prefs.putInt("mspin", musicSpin);
+    if (musicSpin == cat::SPIN_STILL) coverAngle = 0;
+    musicDirty = true;
     return true;
   }
   else if (key == "spin") {   // how the photo turns, see photo_ui.h
@@ -556,6 +578,13 @@ void onTap(float x, float y, uint32_t now) {
       if (hit >= 0) { saveSettings(); gfx->setBrightness(brightness()); }
       break;
     case Screen::Music:
+      if (musicButtons(now) < 0.5f) {   // buttons hidden: this tap only brings them back
+        musicBtnMs = now;
+        musicShownMs = now;
+        musicDirty = true;
+        break;
+      }
+      musicBtnMs = now;
       hit = cat::musicHit(x, y);
       if (hit >= 0) {
         ble::musicButton((music::Button)hit);
@@ -742,7 +771,7 @@ void loop() {
         (screen == Screen::Face || screen == Screen::Watch || screen == Screen::Music ||
          screen == Screen::Photo)) {   // over the photo too; it comes back afterwards
       goTo(Screen::Music, now);
-      musicShownMs = now;
+      musicShownMs = musicBtnMs = now;   // a new song shows its buttons again
       lastActiveMs = now;   // wakes a sleepy cat, the screen stays on meanwhile
     }
     if ((ev & music::STOPPED) && screen == Screen::Music) goTo(home(), now);
@@ -778,6 +807,7 @@ void loop() {
   if (power == AWAKE && offAfterS() && (still >= offAfterS() || musicDone) && !ota::busy()) {   // never during an update
     power = OFF;
     musicWhenDark = music::playing();
+    if (musicDone) Serial.printf("music: screen dark after %u s on the song\n", (unsigned)((now - musicShownMs) / 1000));
     gfx->setBrightness(0);
     gfx->fillScreen(0x0000);
     gfx->displayOff();         // panel sleep mode: a black AMOLED still draws power, this doesn't
@@ -948,6 +978,16 @@ void loop() {
     mv.art = music::cover();
     mv.linked = music::linked();
     mv.pressed = pressed;
+    mv.artKey = music::artKeyShown;
+    mv.buttons = musicButtons(now);
+    // The cover turns like the photo (setting mspin); still = the fast kept copy
+    mv.turning = mv.art && musicSpin != cat::SPIN_STILL;
+    if (mv.turning && power == AWAKE &&
+        photo::turnAngle(musicSpin, coverAngle, coverDrawnAngle, dt, faceGx, faceGy))
+      musicDirty = true;
+    mv.angle = coverAngle;
+    static float drawnButtons = 1.f;
+    if (mv.buttons != drawnButtons) { drawnButtons = mv.buttons; musicDirty = true; }   // fading: every frame
     static uint32_t drawnMs = 0;
     static bool wasLinked = true;
     if (mv.linked != wasLinked) { wasLinked = mv.linked; musicDirty = true; }
@@ -968,7 +1008,8 @@ void loop() {
   }
 
   // Full speed only while a photo turns on a lit screen; everything else at CPU_MHZ.
-  setCpu(screen == Screen::Photo && pv.img && photo::spin != cat::SPIN_STILL ? PHOTO_CPU_MHZ : CPU_MHZ);
+  setCpu((screen == Screen::Photo && pv.img && photo::spin != cat::SPIN_STILL) || (screen == Screen::Music && mv.turning)
+             ? PHOTO_CPU_MHZ : CPU_MHZ);
   if (slideDir) {
     // Swipe: draw the old and the new page into two full frames, then slide.
     const Screen to = screen;
@@ -987,7 +1028,7 @@ void loop() {
   {
     uint32_t frameMs = (mood == Mood::Asleep && screen == Screen::Face) ? ASLEEP_FRAME_MS
                        : (screen == Screen::Music && !draw)               ? 100
-                       : screen == Screen::Photo                          ? PHOTO_FRAME_MS
+                       : screen == Screen::Photo || (screen == Screen::Music && mv.turning) ? PHOTO_FRAME_MS
                                                                           : FRAME_MS;
     // Keep looking at the touch chip while waiting, so a quick tap isn't missed
     // between the sleeping cat's slow frames.

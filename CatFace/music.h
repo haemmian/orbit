@@ -50,6 +50,10 @@ constexpr uint32_t JPG_MAX = 96 * 1024;   // a 464 x 464 cover at quality 75 is 
 uint8_t* jpg = nullptr;      // cover as it arrives (PSRAM)
 uint32_t jpgKey = 0, jpgLen = 0, jpgGot = 0;
 volatile bool jpgReady = false;
+// What happened to the last cover in the Bluetooth task, printed by loop()
+volatile uint8_t artNote = 0;   // 1 begin, 2 incomplete at end, 3 too big, 4 dropped (busy)
+volatile uint32_t artNoteGot = 0, artNoteLen = 0;
+volatile uint32_t artBadPieces = 0;
 
 void begin() {
   art = (uint16_t*)heap_caps_malloc(cat::COVER_N * cat::COVER_N * 2, MALLOC_CAP_SPIRAM);   // 430 KB
@@ -79,7 +83,11 @@ void onArt(const uint8_t* d, size_t n) {
       jpgKey = rd32(d + 1);
       jpgLen = rd32(d + 5);
       jpgGot = 0;
-      if (jpgLen > JPG_MAX) jpgLen = 0;
+      artBadPieces = 0;
+      artNote = 1; artNoteLen = jpgLen;
+      if (jpgLen > JPG_MAX) { artNote = 3; jpgLen = 0; }
+    } else {
+      artNote = 4;
     }
   } else if (d[0] == 'D' && jpgLen && !jpgReady) {
     uint32_t off = rd32(d + 1);
@@ -87,10 +95,12 @@ void onArt(const uint8_t* d, size_t n) {
     if (off == jpgGot && off + len <= jpgLen) {
       memcpy(jpg + off, d + 5, len);
       jpgGot += len;
+    } else {
+      artBadPieces++;   // a piece went missing before this one
     }
   } else if (d[0] == 'E' && jpgLen && !jpgReady) {
     if (rd32(d + 1) == jpgKey && jpgGot == jpgLen) jpgReady = true;
-    else jpgLen = 0;
+    else { artNote = 2; artNoteGot = jpgGot; artNoteLen = jpgLen; jpgLen = 0; }
   }
   portEXIT_CRITICAL(&mux);
 }
@@ -142,6 +152,12 @@ uint8_t pending = 0;   // events from set() since the last loop()
 // (title and artist arrive one after the other).
 bool needArt = false;
 uint32_t needArtAtMs = 0;
+uint8_t needTries = 0;         // asks for this song so far (the app may be asleep)
+bool noArtForSong = false;     // the app looked and found nothing ("c=0")
+constexpr uint8_t NEED_TRIES = 4;
+constexpr uint32_t NEED_AGAIN_MS = 15000;
+// Last cover decode, for the phone ("art=ok" / "art=bad", ble.h sends it)
+int8_t artResult = 0;          // 0 nothing new, 1 ok, -1 bad
 
 // Called with a song from either source (main loop).
 void set(Source src, uint16_t handle, int8_t state, const char* title, const char* artist,
@@ -157,7 +173,9 @@ void set(Source src, uint16_t handle, int8_t state, const char* title, const cha
   // iPhone: the cover comes separately from the app; keep it while the song stays
   if (src == Source::Apple) {
     t.artKey = sameSong ? now.artKey : 0;
-    if (!sameSong && t.title[0]) { needArt = true; needArtAtMs = millis() + 800; }
+    if (!sameSong && t.title[0]) {
+      needArt = true; needArtAtMs = millis() + 800; needTries = 0; noArtForSong = false;
+    }
   }
   const bool changed = newSong || t.state != now.state || t.artKey != now.artKey;
   heardMs = millis();
@@ -165,6 +183,9 @@ void set(Source src, uint16_t handle, int8_t state, const char* title, const cha
   sourceHandle = handle;
   if (t.state < 0 && now.state >= 0) pending |= STOPPED;
   if (newSong && t.state == 1) pending |= NEW_SONG;
+  if (newSong)
+    Serial.printf("music: new song '%s' by '%s' (%s, %s)\n", t.title, t.artist,
+                  src == Source::Apple ? "iPhone" : "Android app", t.state == 1 ? "playing" : "paused");
   if (changed) { pending |= CHANGED; changedMs = millis(); }
   now = t;
 }
@@ -173,9 +194,19 @@ void set(Source src, uint16_t handle, int8_t state, const char* title, const cha
 void parseText(uint16_t handle, char* s) {
   // "c=<key>\nf=<title>": the iPhone app found a cover for the song <title>
   if (s[0] == 'c' && s[1] == '=') {
+    if (s[2] == 'x') {   // the app could not look it up (offline?): ask again later
+      Serial.println("music: app could not look the cover up (offline?), will ask again");
+      return;
+    }
     uint32_t key = strtoul(s + 2, nullptr, 10);
     char* f = strstr(s, "\nf=");
-    if (f && !strcmp(f + 3, now.title)) { now.artKey = key; pending |= CHANGED; }
+    const bool same = f && !strcmp(f + 3, now.title);
+    Serial.printf("music: app says cover %u for '%s': %s\n", (unsigned)key, f ? f + 3 : "?",
+                  !same ? "other song, ignored" : key ? "taken" : "none found");
+    if (!same) return;
+    if (key) { now.artKey = key; pending |= CHANGED; }
+    else noArtForSong = true;
+    needArt = false;
     return;
   }
   int8_t state = now.state;
@@ -225,12 +256,23 @@ uint8_t loop() {
     portEXIT_CRITICAL(&mux);
     parseText(h, buf);
   }
+  if (artNote) {
+    const uint8_t a = artNote;
+    artNote = 0;
+    if (a == 1) Serial.printf("music: cover arriving, %u bytes\n", (unsigned)artNoteLen);
+    if (a == 2) Serial.printf("music: cover incomplete, got %u of %u bytes (%u pieces out of order)\n",
+                              (unsigned)artNoteGot, (unsigned)artNoteLen, (unsigned)artBadPieces);
+    if (a == 3) Serial.printf("music: cover too big (%u bytes)\n", (unsigned)artNoteLen);
+    if (a == 4) Serial.println("music: cover dropped, still decoding the last one");
+    if (a == 2 || a == 3) artResult = -1;
+  }
   if (jpgReady) {
     uint32_t t0 = millis();
     bool ok = art && decodeArt();
     if (ok) { artKeyShown = jpgKey; pending |= CHANGED; }
-    Serial.printf("music: cover %u bytes %s in %u ms\n", (unsigned)jpgLen, ok ? "ok" : "bad",
-                  (unsigned)(millis() - t0));
+    artResult = ok ? 1 : -1;
+    Serial.printf("music: cover %u bytes %s in %u ms (key %u, song wants %u)\n", (unsigned)jpgLen,
+                  ok ? "ok" : "bad", (unsigned)(millis() - t0), (unsigned)jpgKey, (unsigned)now.artKey);
     portENTER_CRITICAL(&mux);
     jpgReady = false;
     jpgLen = 0;
@@ -242,12 +284,25 @@ uint8_t loop() {
 }
 
 // The text for "need=art" (ble.h sends it to the iPhone), or nullptr.
+// Asks again a few times while no cover came: the iPhone app may have been
+// asleep, or the transfer got cut.
 bool takeNeedArt(char* out, size_t n) {
-  if (!needArt || (int32_t)(millis() - needArtAtMs) < 0 || source != Source::Apple) return false;
-  needArt = false;
-  if (!now.title[0]) return false;
+  const bool haveCover = now.artKey && now.artKey == artKeyShown;
+  if (source != Source::Apple || !now.title[0] || noArtForSong || haveCover) { needArt = false; return false; }
+  if (!needArt || (int32_t)(millis() - needArtAtMs) < 0) return false;
+  needTries++;
+  needArt = needTries < NEED_TRIES;
+  needArtAtMs = millis() + NEED_AGAIN_MS;
   snprintf(out, n, "need=art\nt=%s\na=%s", now.title, now.artist);
+  Serial.printf("music: asking the iPhone app for a cover for '%s' (try %d)\n", now.title, needTries);
   return true;
+}
+
+// "art=ok" / "art=bad" for the phone after a cover arrived (or got lost).
+const char* takeArtResult() {
+  const int8_t r = artResult;
+  artResult = 0;
+  return r > 0 ? "art=ok" : r < 0 ? "art=bad" : nullptr;
 }
 
 bool playing() { return now.state == 1; }

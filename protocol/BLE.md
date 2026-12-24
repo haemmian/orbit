@@ -143,6 +143,10 @@ Orbit shows what the phone plays (YouTube Music or any other player): cover,
 song, artist and back / play-pause / skip buttons. A new song comes up on
 its own screen for a while (COMMAND `musicshow=0..3`: 30 s, 1 min (default),
 2 min, 5 min; STATUS `musicshow`), then the screen goes dark.
+The back / play / skip buttons fade out 5 s after the song came up or the
+last tap; a tap brings them back without pressing one. The cover can move
+like the photo (COMMAND `mspin=0..4`, same values as `spin`, default 0 =
+still; STATUS `mspin`); the title and buttons stay in place.
 Touching or picking Orbit up shows the song again while the phone reconnects.
 Swipe right from the cat to open it by hand, left to go back.
 
@@ -193,7 +197,18 @@ Orbit notifies MUSIC `need=art\nt=<title>\na=<artist>` to the iPhone app.
 The app looks the cover up with Apple's iTunes Search API (only title and
 artist go out), sends it to ART as above, then writes MUSIC
 `c=<key>\nf=<title>`; Orbit takes it if `<title>` is still the song playing.
-When nothing is found Orbit keeps the note picture.
+When nothing is found the app writes `c=0\nf=<title>` and Orbit keeps the
+note picture. Orbit asks up to 4 times per song, 15 s apart, while no cover
+came (the app may have been asleep). After each cover Orbit notifies MUSIC
+`art=ok` or `art=bad` (pieces missing); on `art=bad` the app sends it again
+with every piece confirmed. The iPhone app has the `bluetooth-central`
+background mode, so it wakes up for `need=art` while the music app is in front.
+Because Orbit drops the link whenever its screen goes dark, the iPhone app
+leaves a standing connect request with iOS (`connect(autoConnect: true)`, no
+timeout): iOS reconnects when Orbit wakes and wakes the app for it, and the app
+asks iOS for extra background time (`orbit/background` channel) while it looks
+a cover up and sends it. This works while the app is open or in the background,
+not after it was swiped away (iOS then never wakes it on purpose).
 If pairing gets stuck after reflashing Orbit, forget Orbit-Cat in the
 iPhone's Bluetooth settings and connect again.
 

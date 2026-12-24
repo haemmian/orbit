@@ -9,8 +9,8 @@ permissions:
   contents: write
   actions: read
 env:
-  RUN_ID: "51470885240"   # release-1.6 @ 743143d, firmware 1.6 (build 7)
-  DIR: "fw-1.6-ci"
+  RUN_ID: "51474797309"   # release-1.6 @ 97808f0, firmware 1.6 (build 7), test 2
+  DIR: "fw-1.6-ci-test2"
 jobs:
   fetch:
     runs-on: ubuntu-latest
@@ -38,5 +38,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -f "$DIR"
-          git commit -m "ota-debug: CI firmware 1.6 (build 7) + iPhone app from run $RUN_ID, exact files + checksums"
+          git commit -m "ota-debug: CI firmware 1.6 (build 7) test 2 + iPhone app from run $RUN_ID, exact files + checksums"
           git push origin HEAD:ota-debug

@@ -44,6 +44,7 @@
 #include "ble.h"      // Bluetooth link to the phone app (protocol/BLE.md), music.h, ams.h
 #include "slide.h"    // pages slide in when you swipe
 #include "driver/gpio.h"
+#include "panel_send.h"   // whole frames to the panel with DMA
 
 // ---- Board pins (Waveshare 1.75 pin_config.h)
 constexpr int PIN_QSPI_CS = 12, PIN_QSPI_CLK = 38;
@@ -105,17 +106,21 @@ constexpr int SCREEN_X_AXIS = 1, SCREEN_X_SIGN = +1;
 constexpr int SCREEN_Y_AXIS = 0, SCREEN_Y_SIGN = -1;
 
 // ---- Hardware ---------------------------------------------------------------
+// Shared interface: the GFX library takes the QSPI bus only while it sends,
+// so panel_send.h can stream frames over the same bus with DMA.
 Arduino_DataBus* bus = new Arduino_ESP32QSPI(PIN_QSPI_CS, PIN_QSPI_CLK,
-    PIN_QSPI_D0, PIN_QSPI_D1, PIN_QSPI_D2, PIN_QSPI_D3);
+    PIN_QSPI_D0, PIN_QSPI_D1, PIN_QSPI_D2, PIN_QSPI_D3, true);
 Arduino_CO5300* gfx = new Arduino_CO5300(bus, PIN_AMOLED_RST, 0, cat::N, cat::N, 6, 0, 0, 0);
 
-// The frame is drawn in horizontal strips. A small render task on the second
-// core (core 0) draws the next strip while the main loop (core 1) sends the
-// last one to the panel, so a frame takes about as long as the slower of the
-// two instead of both added up. Two strip buffers take turns.
-constexpr int STRIP = 34;                // rows per push; must be even for this panel
-constexpr int NSTRIPBUF = 2;
-static uint16_t stripBufs[NSTRIPBUF][cat::N * STRIP];   // 2 x ~31 KB in fast internal RAM
+// The frame is drawn in horizontal strips by two render tasks, one on each
+// core, taking turns strip by strip; meanwhile each finished strip streams to
+// the panel with DMA (panel_send.h). Four strip buffers: two per render task.
+// 16 rows x 466 x 2 bytes = 14.9 KB, one DMA transfer per strip.
+constexpr int STRIP = 16;                // rows per strip; must be even for this panel
+constexpr int NSTRIPBUF = 4;
+alignas(16) static uint16_t stripBufs[NSTRIPBUF][cat::N * STRIP];   // 4 x ~15 KB in fast internal RAM
+// Send frames with DMA (panel_send.h). false = through the GFX library, as in 1.5.
+constexpr bool DMA_SEND = true;
 
 Qmi8658 imu;
 TouchDrvCST92xx touch;
@@ -219,6 +224,7 @@ struct FrameJob {
   const cat::MusicView* m;
   const cat::PhotoView* ph;
   float slashT, t, appear;
+  bool panelOrder;   // swap each strip into the panel's byte order (for DMA sending)
 };
 
 // Draws rows [y, y + rows) of the frame into buf.
@@ -258,41 +264,57 @@ void renderStrip(const FrameJob& j, uint16_t* buf, int y, int rows) {
   }
 }
 
-// ---- Render task (core 0) -------------------------------------------------------
-struct StripMsg { uint8_t buf; int16_t y, rows; };
-QueueHandle_t jobQ = nullptr, readyQ = nullptr, freeQ = nullptr;
-TaskHandle_t renderTask = nullptr;
-volatile uint32_t renderBusyUs = 0;   // last frame: time core 0 spent drawing
+// ---- Render tasks (one per core) -------------------------------------------------
+// Strip k lives in buffer k % NSTRIPBUF and is drawn by task k % 2, so each task
+// has two buffers of its own. Per buffer: "free" (the task may draw into it) and
+// "ready" (drawn, the main loop may send it).
+constexpr int NRENDER = 2;
+SemaphoreHandle_t bufFree[NSTRIPBUF], bufReady[NSTRIPBUF];
+QueueHandle_t jobQ[NRENDER];
+TaskHandle_t renderTask[NRENDER] = {};
+volatile uint32_t renderBusyUs[NRENDER] = {};   // last frame: time each task spent drawing
+bool rendering = false;                          // both tasks are up
+bool dmaSend = false;                            // panel_send.h is up
 
-void renderLoop(void*) {
+void renderLoop(void* arg) {
+  const int me = (int)(intptr_t)arg;
   for (;;) {
     FrameJob j;
-    xQueueReceive(jobQ, &j, portMAX_DELAY);
+    xQueueReceive(jobQ[me], &j, portMAX_DELAY);
     uint32_t busy = 0;
-    for (int y = 0; y < cat::N; y += STRIP) {
-      uint8_t b;
-      xQueueReceive(freeQ, &b, portMAX_DELAY);
+    for (int k = me, y = me * STRIP; y < cat::N; k += NRENDER, y += NRENDER * STRIP) {
+      const int b = k % NSTRIPBUF;
+      xSemaphoreTake(bufFree[b], portMAX_DELAY);
       const int rows = min(STRIP, cat::N - y);
       const uint32_t t0 = micros();
       renderStrip(j, stripBufs[b], y, rows);
+      if (j.panelOrder) panel::toPanelOrder(stripBufs[b], cat::N * rows);
       busy += micros() - t0;
-      StripMsg msg{b, (int16_t)y, (int16_t)rows};
-      xQueueSend(readyQ, &msg, portMAX_DELAY);
+      xSemaphoreGive(bufReady[b]);
     }
-    renderBusyUs = busy;
+    renderBusyUs[me] = busy;
   }
 }
 
 void renderBegin() {
-  jobQ = xQueueCreate(1, sizeof(FrameJob));
-  readyQ = xQueueCreate(NSTRIPBUF, sizeof(StripMsg));
-  freeQ = xQueueCreate(NSTRIPBUF, sizeof(uint8_t));
-  if (!jobQ || !readyQ || !freeQ) return;
-  for (uint8_t b = 0; b < NSTRIPBUF; b++) xQueueSend(freeQ, &b, 0);
-  // Priority 1 on core 0: Bluetooth's tasks there have higher priority and
-  // always come first. 8 KB stack: the drawing code keeps small buffers on it.
-  if (xTaskCreatePinnedToCore(renderLoop, "render", 8192, nullptr, 1, &renderTask, 0) != pdPASS)
-    renderTask = nullptr;
+  for (int b = 0; b < NSTRIPBUF; b++) {
+    bufFree[b] = xSemaphoreCreateBinary();
+    bufReady[b] = xSemaphoreCreateBinary();
+    if (!bufFree[b] || !bufReady[b]) return;
+    xSemaphoreGive(bufFree[b]);
+  }
+  for (int i = 0; i < NRENDER; i++) {
+    jobQ[i] = xQueueCreate(1, sizeof(FrameJob));
+    if (!jobQ[i]) return;
+  }
+  // Priority 1, like the main loop: on core 0 Bluetooth's tasks have higher
+  // priority and always come first; on core 1 the task draws while the main
+  // loop waits for strips. 8 KB stack: the drawing code keeps small buffers on it.
+  for (int i = 0; i < NRENDER; i++)
+    if (xTaskCreatePinnedToCore(renderLoop, i ? "render1" : "render0", 8192, (void*)(intptr_t)i, 1,
+                                &renderTask[i], i) != pdPASS)
+      return;
+  rendering = true;
 }
 
 // Frame timing, printed with the frame rate every 5 s (see the end of loop()).
@@ -302,26 +324,46 @@ void drawFrame(const cat::FaceState& s, const cat::WatchView& w,
                const cat::MusicView& m, float slashT, const cat::PhotoView& ph = cat::PhotoView(),
                uint16_t* into = nullptr) {
   // into: a whole N x N frame (PSRAM) to draw into instead of the panel (page slides).
-  auto send = [&](int y, const uint16_t* buf, int rows) {
-    if (into) memcpy(into + y * cat::N, buf, cat::N * rows * 2);
-    else gfx->draw16bitRGBBitmap(0, y, (uint16_t*)buf, cat::N, rows);
-  };
   const uint32_t t0 = micros();
+  const bool dma = !into && dmaSend && rendering;
   FrameJob j{&s, &w, &m, &ph, slashT, millis() / 1000.0f,
-             fminf(1.f, (millis() - screenSinceMs) / 260.0f)};
+             fminf(1.f, (millis() - screenSinceMs) / 260.0f), dma};
   uint32_t sendUs = 0;
-  if (renderTask) {
-    xQueueSend(jobQ, &j, portMAX_DELAY);
-    for (int y = 0; y < cat::N; y += STRIP) {
-      StripMsg msg;
-      xQueueReceive(readyQ, &msg, portMAX_DELAY);
-      const uint32_t s0 = micros();
-      send(msg.y, stripBufs[msg.buf], msg.rows);
-      sendUs += micros() - s0;
-      xQueueSend(freeQ, &msg.buf, portMAX_DELAY);
+  if (rendering) {
+    for (int i = 0; i < NRENDER; i++) xQueueSend(jobQ[i], &j, portMAX_DELAY);
+    if (dma) {   // one stream: window once, then every strip right after the last
+      gfx->startWrite();
+      gfx->writeAddrWindow(0, 0, cat::N, cat::N);
+      gfx->endWrite();
+      panel::frameStart();
     }
-    frameStats.drawUs += renderBusyUs;
-  } else {   // no render task (out of memory): draw and send one after the other
+    int pending = -1;   // DMA: strip whose transfer may still run
+    for (int k = 0, y = 0; y < cat::N; k++, y += STRIP) {
+      const int b = k % NSTRIPBUF, rows = min(STRIP, cat::N - y);
+      xSemaphoreTake(bufReady[b], portMAX_DELAY);
+      const uint32_t s0 = micros();
+      if (dma) {
+        panel::queue(stripBufs[b], cat::N * rows * 2, k);
+        // Keep one transfer queued behind the one on the wire; free the buffer
+        // of the strip before as soon as it has gone out.
+        if (pending >= 0) { panel::waitOne(); xSemaphoreGive(bufFree[pending % NSTRIPBUF]); }
+        pending = k;
+      } else {
+        if (into) memcpy(into + y * cat::N, stripBufs[b], cat::N * rows * 2);
+        else gfx->draw16bitRGBBitmap(0, y, stripBufs[b], cat::N, rows);
+        xSemaphoreGive(bufFree[b]);
+      }
+      sendUs += micros() - s0;
+    }
+    if (dma) {
+      const uint32_t s0 = micros();
+      panel::frameEnd();
+      if (pending >= 0) xSemaphoreGive(bufFree[pending % NSTRIPBUF]);
+      sendUs += micros() - s0;
+    }
+    const uint32_t d0 = renderBusyUs[0], d1 = renderBusyUs[1];
+    frameStats.drawUs += d0 > d1 ? d0 : d1;
+  } else {   // no render tasks (out of memory): draw and send one after the other
     uint32_t drawUs = 0;
     for (int y = 0; y < cat::N; y += STRIP) {
       const int rows = min(STRIP, cat::N - y);
@@ -329,7 +371,8 @@ void drawFrame(const cat::FaceState& s, const cat::WatchView& w,
       renderStrip(j, stripBufs[0], y, rows);
       const uint32_t s0 = micros();
       drawUs += s0 - d0;
-      send(y, stripBufs[0], rows);
+      if (into) memcpy(into + y * cat::N, stripBufs[0], cat::N * rows * 2);
+      else gfx->draw16bitRGBBitmap(0, y, stripBufs[0], cat::N, rows);
       sendUs += micros() - s0;
     }
     frameStats.drawUs += drawUs;
@@ -590,7 +633,13 @@ void setup() {
   loadSettings();
 
   displayOk = gfx->begin(80000000);
-  renderBegin();   // drawing on core 0 while core 1 sends (see drawFrame)
+  // The main loop gets priority 2, above the render task on its core, so it
+  // queues each finished strip at once and the DMA stream never waits.
+  vTaskPrioritySet(nullptr, 2);
+  renderBegin();   // two render tasks, one per core (see drawFrame)
+  if (displayOk && DMA_SEND) dmaSend = panel::begin(PIN_QSPI_CS, 80000000);
+  Serial.printf("display: %s, %s\n", rendering ? "drawing on both cores" : "drawing on one core",
+                dmaSend ? "DMA send" : "GFX send");
   if (!displayOk) Serial.println("Display did not start.");
   gfx->fillScreen(0x0000);
   gfx->setBrightness(brightness());
@@ -948,18 +997,26 @@ void loop() {
   }
 
   // Every 5 s: frames actually drawn per second, and where a frame's time went:
-  // "send" = pushing pixels to the panel (core 1), "draw" = drawing the strips
-  // (core 0, at the same time). A frame takes about max(send, draw) + a little.
+  // "send" = the main loop handing strips to the panel (with DMA mostly waiting
+  // for the wire), "draw" = the busier of the two render tasks (at the same
+  // time). A frame takes about max(send, draw) + a little. On the photo screen
+  // the line also says how it moves.
   static uint32_t loops = 0, fpsT = 0;
   loops++;
   if (now - fpsT > 5000) {
     const float secs = (now - fpsT) / 1000.0f;
     const uint32_t f = frameStats.frames ? frameStats.frames : 1;
-    Serial.printf("screen %d: %.1f fps drawn (%.1f loops/s) | frame %.1f ms: send %.1f, draw %.1f%s | "
+    static const char* SPIN_NAMES[] = {"still", "slow", "medium", "fast", "upright"};
+    char photoInfo[48] = "";
+    if (screen == Screen::Photo)
+      snprintf(photoInfo, sizeof photoInfo, " | photo %s (spin=%d)",
+               photo::spin <= 4 ? SPIN_NAMES[photo::spin] : "?", photo::spin);
+    Serial.printf("screen %d: %.1f fps drawn (%.1f loops/s) | frame %.1f ms: send %.1f, draw %.1f (%s, %s)%s | "
                   "%u MHz | battery %d%%\n",
                   (int)screen, frameStats.frames / secs, loops / secs, frameStats.frameUs / 1000.0f / f,
                   frameStats.sendUs / 1000.0f / f, frameStats.drawUs / 1000.0f / f,
-                  renderTask ? " (core 0)" : " (same core)", (unsigned)cpuMhz, battery.percent);
+                  rendering ? "2 cores" : "1 core", dmaSend ? "DMA" : "GFX", photoInfo, (unsigned)cpuMhz,
+                  battery.percent);
     frameStats = FrameStats();
     loops = 0; fpsT = now;
   }

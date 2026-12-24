@@ -10,18 +10,14 @@ import 'protocol.dart';
 /// the title and artist but not the cover. Only the title and artist go to
 /// Apple's public iTunes Search API (no account, no key). Returns a
 /// [coverSize] x [coverSize] JPEG for Orbit, or null when nothing fits.
+/// Throws when offline or the server fails (not remembered, so it can try again).
 class CoverLookup {
   final Map<String, Uint8List?> _cache = {};
 
   Future<Uint8List?> find(String title, String artist) async {
     final id = '${artist.toLowerCase()}|${title.toLowerCase()}';
     if (_cache.containsKey(id)) return _cache[id];
-    Uint8List? jpg;
-    try {
-      jpg = await _find(title, artist);
-    } catch (_) {
-      jpg = null; // offline, or a picture we can't read: Orbit keeps its note
-    }
+    final jpg = await _find(title, artist);
     if (_cache.length > 50) _cache.clear();
     _cache[id] = jpg;
     return jpg;
@@ -33,7 +29,6 @@ class CoverLookup {
     final uri = Uri.https('itunes.apple.com', '/search',
         {'term': term, 'media': 'music', 'entity': 'song', 'limit': '10'});
     final body = await _get(uri);
-    if (body == null) return null;
     final results = (jsonDecode(utf8.decode(body)) as Map<String, dynamic>)['results'] as List? ?? [];
     if (results.isEmpty) return null;
 
@@ -55,7 +50,6 @@ class CoverLookup {
     // Apple serves any size by changing the number in the address
     final big = small.replaceFirst(RegExp(r'\d+x\d+bb'), '600x600bb');
     final pic = await _get(Uri.parse(big));
-    if (pic == null) return null;
     final decoded = img.decodeImage(pic);
     if (decoded == null) return null;
     final square = img.copyResizeCropSquare(decoded, size: coverSize, interpolation: img.Interpolation.average);
@@ -66,12 +60,12 @@ class CoverLookup {
     return null;
   }
 
-  Future<Uint8List?> _get(Uri uri) async {
+  Future<Uint8List> _get(Uri uri) async {
     final c = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     try {
       final req = await c.getUrl(uri);
       final res = await req.close().timeout(const Duration(seconds: 10));
-      if (res.statusCode != 200) return null;
+      if (res.statusCode != 200) throw HttpException('HTTP ${res.statusCode}', uri: uri);
       final b = BytesBuilder(copy: false);
       await for (final chunk in res.timeout(const Duration(seconds: 15))) {
         b.add(chunk);

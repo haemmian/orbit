@@ -369,44 +369,76 @@ class OrbitLink extends ChangeNotifier {
   // ---- song covers (iPhone) ------------------------------------------------------
 
   /// "need=art\nt=<title>\na=<artist>" from Orbit: find the cover, send it.
+  /// Orbit asks a few times per song (the app may have been asleep), and says
+  /// "art=ok" / "art=bad" after each cover.
   void _onMusicBytes(Uint8List bytes) async {
     final text = utf8.decode(bytes, allowMalformed: true);
+    if (text.startsWith('art=')) {
+      final w = _artWait;
+      _artWait = null;
+      if (w != null && !w.isCompleted) w.complete(text.startsWith('art=ok'));
+      return;
+    }
     if (!text.startsWith('need=art')) return;
     String title = '', artist = '';
     for (final line in text.split('\n')) {
       if (line.startsWith('t=')) title = line.substring(2);
       if (line.startsWith('a=')) artist = line.substring(2);
     }
+    debugPrint('orbit cover: Orbit asks for "$title" by "$artist"');
     if (title.isEmpty || _sendingCover || sendingPhoto) return;
     _sendingCover = true;
     try {
       final jpg = await _covers.find(title, artist);
-      if (jpg != null && state == LinkState.ready) await _sendCover(jpg, title);
-    } catch (_) {
-      // no cover this time; Orbit keeps its note picture
+      if (state != LinkState.ready) return;
+      if (jpg == null) {
+        debugPrint('orbit cover: none found');
+        await _music?.write(utf8.encode('c=0\nf=$title'), withResponse: true); // stop asking
+        return;
+      }
+      debugPrint('orbit cover: found, ${jpg.length} bytes, sending');
+      var ok = await _sendCover(jpg, careful: false);
+      if (ok == false && state == LinkState.ready) ok = await _sendCover(jpg, careful: true);
+      debugPrint('orbit cover: Orbit says ${ok == null ? "nothing" : ok ? "ok" : "broken"}');
+      // null: an Orbit that doesn't answer "art=" yet; tell it anyway
+      if (ok != false) await _music?.write(utf8.encode('c=$_lastCoverKey\nf=$title'), withResponse: true);
+    } catch (e) {
+      // offline, or the link went away: Orbit asks again in a moment
+      debugPrint('orbit cover: failed: $e');
     } finally {
       _sendingCover = false;
     }
   }
 
-  Future<void> _sendCover(Uint8List jpg, String title) async {
-    final art = _art, music = _music;
-    if (art == null || music == null) return;
+  Completer<bool>? _artWait;
+  int _lastCoverKey = 0;
+
+  /// Sends the cover to ART. true = Orbit decoded it, false = it arrived
+  /// broken, null = no answer (an older Orbit, or the link went away).
+  Future<bool?> _sendCover(Uint8List jpg, {required bool careful}) async {
+    final art = _art;
+    if (art == null) return null;
     // iPhones pick their own MTU (usually 185): small pieces always fit
     const piece = 170;
     final key = 1 + Random().nextInt(0x7ffffffe);
+    _lastCoverKey = key;
     Uint8List le(int v) => Uint8List.fromList([v & 255, (v >> 8) & 255, (v >> 16) & 255, (v >> 24) & 255]);
+    final wait = _artWait = Completer<bool>();
     await art.write(Uint8List.fromList([0x42, ...le(key), ...le(jpg.length)]), withResponse: true); // 'B'
     var n = 0;
     for (var off = 0; off < jpg.length; off += piece) {
-      if (state != LinkState.ready || sendingPhoto) return;
+      if (state != LinkState.ready || sendingPhoto) return null;
       final end = min(off + piece, jpg.length);
-      // Every 16th piece waits for Orbit's answer, so the phone never runs ahead.
-      await art.write(Uint8List.fromList([0x44, ...le(off), ...jpg.sublist(off, end)]), withResponse: ++n % 16 == 0);
+      // Every 8th piece (careful: every piece) waits for Orbit, so the phone never runs ahead.
+      await art.write(Uint8List.fromList([0x44, ...le(off), ...jpg.sublist(off, end)]),
+          withResponse: careful || ++n % 8 == 0);
     }
     await art.write(Uint8List.fromList([0x45, ...le(key)]), withResponse: true); // 'E'
-    // Tell Orbit which song it belongs to (it ignores it if the song changed meanwhile)
-    await music.write(utf8.encode('c=$key\nf=$title'), withResponse: true);
+    try {
+      return await wait.future.timeout(const Duration(seconds: 5));
+    } on TimeoutException {
+      return null;
+    }
   }
 
   // ---- photo ---------------------------------------------------------------------

@@ -193,7 +193,12 @@ Orbit notifies MUSIC `need=art\nt=<title>\na=<artist>` to the iPhone app.
 The app looks the cover up with Apple's iTunes Search API (only title and
 artist go out), sends it to ART as above, then writes MUSIC
 `c=<key>\nf=<title>`; Orbit takes it if `<title>` is still the song playing.
-When nothing is found Orbit keeps the note picture.
+When nothing is found the app writes `c=0\nf=<title>` and Orbit keeps the
+note picture. Orbit asks up to 4 times per song, 15 s apart, while no cover
+came (the app may have been asleep). After each cover Orbit notifies MUSIC
+`art=ok` or `art=bad` (pieces missing); on `art=bad` the app sends it again
+with every piece confirmed. The iPhone app has the `bluetooth-central`
+background mode, so it wakes up for `need=art` while the music app is in front.
 If pairing gets stuck after reflashing Orbit, forget Orbit-Cat in the
 iPhone's Bluetooth settings and connect again.
 

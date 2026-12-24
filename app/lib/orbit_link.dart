@@ -34,6 +34,7 @@ class OrbitLink extends ChangeNotifier {
   String? updateMessage; // result or problem, shown on the UPDATE card
   bool updateFailed = false;
   int? _expectBuild; // build Orbit should run after the restart
+  bool _awaitRestart = false; // Orbit said "done" but has not restarted yet
   OtaProgress? _ota;
   final _statusTick = StreamController<void>.broadcast();
   int _statusCount = 0; // STATUS messages so far (to tell new news from old)
@@ -226,6 +227,7 @@ class OrbitLink extends ChangeNotifier {
   }
 
   void _onLost() {
+    _awaitRestart = false; // Orbit restarted: the next status is from the version it runs now
     if (state == LinkState.idle ||
         state == LinkState.bluetoothOff ||
         state == LinkState.connecting) {
@@ -614,6 +616,7 @@ class OrbitLink extends ChangeNotifier {
       if (!ok || _otaFailed) throw _OtaStop(_ota?.error ?? 'timeout');
 
       _expectBuild = img.build;
+      _awaitRestart = true; // the old version still answers for ~2.5 s: don't judge yet
       updateProgress = 1;
       updateMessage = 'Orbit is restarting with the new version. This takes a moment...';
     } on _OtaStop catch (e) {
@@ -640,6 +643,7 @@ class OrbitLink extends ChangeNotifier {
   /// After the restart: did Orbit keep the new version?
   void _checkUpdateResult() {
     final want = _expectBuild;
+    if (_awaitRestart) return;
     if (want == null || !status.authed || status.firmwareBuild == 0) return;
     if (status.firmwareBuild >= want) {
       if (status.onTrial) {

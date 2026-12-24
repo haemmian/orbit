@@ -9,8 +9,8 @@ permissions:
   contents: write
   actions: read
 env:
-  RUN_ID: "51481606828"   # test-1.6.0-4 @ 72a56dc, firmware 1.6.0 (build 8), test 4
-  DIR: "fw-1.6.0-ci-test4"
+  RUN_ID: "51629651364"   # test-1.6.0-5 @ df0e7b2, firmware 1.6.0 (build 9), test 5 = release candidate
+  DIR: "fw-1.6.0-ci-test5"
 jobs:
   fetch:
     runs-on: ubuntu-latest
@@ -28,6 +28,12 @@ jobs:
           run-id: ${{ env.RUN_ID }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: ${{ env.DIR }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: orbit-android-apk
+          run-id: ${{ env.RUN_ID }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ env.DIR }}
       - run: |
           cd "$DIR"
           sha256sum * > SHA256SUMS.txt
@@ -38,5 +44,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -f "$DIR"
-          git commit -m "ota-debug: CI firmware 1.6.0 (build 8) test 4 + iPhone app from run $RUN_ID, exact files + checksums"
+          git commit -m "ota-debug: CI firmware 1.6.0 (build 9) test 5 + iPhone and Android apps from run $RUN_ID, exact files + checksums"
           git push origin HEAD:ota-debug

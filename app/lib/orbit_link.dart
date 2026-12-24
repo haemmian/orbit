@@ -440,6 +440,7 @@ class OrbitLink extends ChangeNotifier {
   Future<void> setSpin(int i) => _send(Cmd.spin(i));
   Future<void> removePhoto() => _send(Cmd.removePhoto);
   Future<void> setMusicShow(int i) => _send(Cmd.musicShow(i));
+  Future<void> setMusicSpin(int i) => _send(Cmd.musicSpin(i));
 
   // ---- song covers (iPhone) ------------------------------------------------------
 

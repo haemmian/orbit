@@ -68,6 +68,10 @@ const char* APP_PIN = "1020";            // PIN the phone app asks for once
 // Set in the app (musicshow, saved); see cat::MUSIC_SHOW_OPTIONS.
 uint8_t musicShow = 1;   // 1 minute
 uint32_t musicShowS() { return cat::MUSIC_SHOW_OPTIONS[musicShow]; }
+// How the song cover moves (app: mspin=0..4, as the photo's cat::SPIN_*). The
+// title and buttons stay put. Default still: turning needs PHOTO_CPU_MHZ.
+uint8_t musicSpin = cat::SPIN_STILL;
+float coverAngle = 0, coverDrawnAngle = 1e9f;
 // After waking up, the music screen waits this long for the phone to come
 // back; with no phone it goes back to the cat.
 constexpr uint32_t MUSIC_WAIT_PHONE_MS = 12000;
@@ -213,6 +217,7 @@ void loadSettings() {
     prefs.putInt("ver", 2);
   }
   musicShow = (uint8_t)constrain(prefs.getInt("mshow", musicShow), 0, 3);
+  musicSpin = (uint8_t)constrain(prefs.getInt("mspin", musicSpin), 0, 4);
   prefs.remove("wpass");   // old website's Wi-Fi password, no longer used
 }
 void saveSettings() {
@@ -400,9 +405,9 @@ void appStatusJson(String& out) {
   char buf[256];
   snprintf(buf, sizeof buf,
            "{\"percent\":%d,\"charging\":%d,\"usb\":%d,\"mv\":%d,\"brightness\":%d,"
-           "\"sleep\":%d,\"hearing\":%d,\"time\":\"%s\",\"mood\":%d,\"fullin\":%d,\"musicshow\":%d}",
+           "\"sleep\":%d,\"hearing\":%d,\"time\":\"%s\",\"mood\":%d,\"fullin\":%d,\"musicshow\":%d,\"mspin\":%d}",
            battery.percent, battery.charging, battery.usb, battery.millivolts, settings.brightness,
-           settings.sleep, settings.hearing, tm, (int)mood, battery.fullInMin, musicShow);
+           settings.sleep, settings.hearing, tm, (int)mood, battery.fullInMin, musicShow, musicSpin);
   out = buf;
 }
 bool appSet(const String& key, int v) {
@@ -412,6 +417,13 @@ bool appSet(const String& key, int v) {
   else if (key == "musicshow") {   // how long a song stays on screen
     musicShow = (uint8_t)constrain(v, 0, 3);
     prefs.putInt("mshow", musicShow);
+    return true;
+  }
+  else if (key == "mspin") {   // how the song cover moves
+    musicSpin = (uint8_t)constrain(v, 0, 4);
+    prefs.putInt("mspin", musicSpin);
+    if (musicSpin == cat::SPIN_STILL) coverAngle = 0;
+    musicDirty = true;
     return true;
   }
   else if (key == "spin") {   // how the photo turns, see photo_ui.h
@@ -919,6 +931,12 @@ void loop() {
     mv.pressed = pressed;
     mv.artKey = music::artKeyShown;
     mv.buttons = musicButtons(now);
+    // The cover turns like the photo (setting mspin); still = the fast kept copy
+    mv.turning = mv.art && musicSpin != cat::SPIN_STILL;
+    if (mv.turning && power == AWAKE &&
+        photo::turnAngle(musicSpin, coverAngle, coverDrawnAngle, dt, faceGx, faceGy))
+      musicDirty = true;
+    mv.angle = coverAngle;
     static float drawnButtons = 1.f;
     if (mv.buttons != drawnButtons) { drawnButtons = mv.buttons; musicDirty = true; }   // fading: every frame
     static uint32_t drawnMs = 0;
@@ -941,7 +959,8 @@ void loop() {
   }
 
   // Full speed only while a photo turns on a lit screen; everything else at CPU_MHZ.
-  setCpu(screen == Screen::Photo && pv.img && photo::spin != cat::SPIN_STILL ? PHOTO_CPU_MHZ : CPU_MHZ);
+  setCpu((screen == Screen::Photo && pv.img && photo::spin != cat::SPIN_STILL) || (screen == Screen::Music && mv.turning)
+             ? PHOTO_CPU_MHZ : CPU_MHZ);
   if (slideDir) {
     // Swipe: draw the old and the new page into two full frames, then slide.
     const Screen to = screen;
@@ -960,7 +979,7 @@ void loop() {
   {
     uint32_t frameMs = (mood == Mood::Asleep && screen == Screen::Face) ? ASLEEP_FRAME_MS
                        : (screen == Screen::Music && !draw)               ? 100
-                       : screen == Screen::Photo                          ? PHOTO_FRAME_MS
+                       : screen == Screen::Photo || (screen == Screen::Music && mv.turning) ? PHOTO_FRAME_MS
                                                                           : FRAME_MS;
     // Keep looking at the touch chip while waiting, so a quick tap isn't missed
     // between the sleeping cat's slow frames.

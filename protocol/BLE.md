@@ -143,6 +143,10 @@ Orbit shows what the phone plays (YouTube Music or any other player): cover,
 song, artist and back / play-pause / skip buttons. A new song comes up on
 its own screen for a while (COMMAND `musicshow=0..3`: 30 s, 1 min (default),
 2 min, 5 min; STATUS `musicshow`), then the screen goes dark.
+The back / play / skip buttons fade out 5 s after the song came up or the
+last tap; a tap brings them back without pressing one. The cover can move
+like the photo (COMMAND `mspin=0..4`, same values as `spin`, default 0 =
+still; STATUS `mspin`); the title and buttons stay in place.
 Touching or picking Orbit up shows the song again while the phone reconnects.
 Swipe right from the cat to open it by hand, left to go back.
 

@@ -183,6 +183,9 @@ void set(Source src, uint16_t handle, int8_t state, const char* title, const cha
   sourceHandle = handle;
   if (t.state < 0 && now.state >= 0) pending |= STOPPED;
   if (newSong && t.state == 1) pending |= NEW_SONG;
+  if (newSong)
+    Serial.printf("music: new song '%s' by '%s' (%s, %s)\n", t.title, t.artist,
+                  src == Source::Apple ? "iPhone" : "Android app", t.state == 1 ? "playing" : "paused");
   if (changed) { pending |= CHANGED; changedMs = millis(); }
   now = t;
 }
@@ -191,6 +194,10 @@ void set(Source src, uint16_t handle, int8_t state, const char* title, const cha
 void parseText(uint16_t handle, char* s) {
   // "c=<key>\nf=<title>": the iPhone app found a cover for the song <title>
   if (s[0] == 'c' && s[1] == '=') {
+    if (s[2] == 'x') {   // the app could not look it up (offline?): ask again later
+      Serial.println("music: app could not look the cover up (offline?), will ask again");
+      return;
+    }
     uint32_t key = strtoul(s + 2, nullptr, 10);
     char* f = strstr(s, "\nf=");
     const bool same = f && !strcmp(f + 3, now.title);

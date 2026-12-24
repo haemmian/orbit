@@ -405,6 +405,9 @@ class OrbitLink extends ChangeNotifier {
     } catch (e) {
       // offline, or the link went away: Orbit asks again in a moment
       debugPrint('orbit cover: failed: $e');
+      try {
+        await _music?.write(utf8.encode('c=x\nf=$title'), withResponse: true); // for Orbit's log
+      } catch (_) {}
     } finally {
       _sendingCover = false;
     }

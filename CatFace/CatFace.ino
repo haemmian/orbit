@@ -729,6 +729,7 @@ void loop() {
   if (power == AWAKE && offAfterS() && (still >= offAfterS() || musicDone) && !ota::busy()) {   // never during an update
     power = OFF;
     musicWhenDark = music::playing();
+    if (musicDone) Serial.printf("music: screen dark after %u s on the song\n", (unsigned)((now - musicShownMs) / 1000));
     gfx->setBrightness(0);
     gfx->fillScreen(0x0000);
     gfx->displayOff();         // panel sleep mode: a black AMOLED still draws power, this doesn't

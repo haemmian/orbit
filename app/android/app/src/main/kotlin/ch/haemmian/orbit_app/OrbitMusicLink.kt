@@ -168,18 +168,21 @@ class OrbitMusicLink(
         }
         val art = t.art
         val artChr = svc.getCharacteristic(ART)
-        if (art != null && t.artKey != 0L && t.artKey != sentArtKey && artChr != null && art.size <= 48 * 1024) {
+        if (art != null && t.artKey != 0L && t.artKey != sentArtKey && artChr != null && art.size <= 96 * 1024) {
             sentArtKey = t.artKey
             val key = t.artKey.toInt()
             op { write(g, artChr, byteArrayOf('B'.code.toByte()) + le(key) + le(art.size), BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) }
             val piece = (mtu - 3 - 5).coerceIn(15, 240)
             var off = 0
+            var n = 0
             while (off < art.size) {
                 val start = off
                 val end = minOf(art.size, off + piece)
+                // Every 16th piece waits for Orbit's answer, so the phone never runs ahead
+                val type = if (++n % 16 == 0) BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                    else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
                 op {
-                    write(g, artChr, byteArrayOf('D'.code.toByte()) + le(start) + art.copyOfRange(start, end),
-                        BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)
+                    write(g, artChr, byteArrayOf('D'.code.toByte()) + le(start) + art.copyOfRange(start, end), type)
                 }
                 off = end
             }

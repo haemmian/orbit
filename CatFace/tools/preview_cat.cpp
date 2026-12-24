@@ -77,10 +77,13 @@ int main() {
 
   // Music screen: a made-up gradient "cover", and one without a cover
   {
-    static uint16_t art[ART_N * ART_N];
-    for (int y = 0; y < ART_N; y++)
-      for (int x = 0; x < ART_N; x++)
-        art[y * ART_N + x] = rgb(40 + x / 2, 20 + y / 3, 120 + (x + y) / 4);
+    // a light, busy made-up cover: the text and buttons must still read on it
+    static uint16_t art[COVER_N * COVER_N];
+    for (int y = 0; y < COVER_N; y++)
+      for (int x = 0; x < COVER_N; x++) {
+        int band = ((x / 40) + (y / 40)) & 1;
+        art[y * COVER_N + x] = band ? rgb(250, 230, 120 + y / 4) : rgb(120 + x / 4, 200, 240);
+      }
     MusicView mv; mv.title = "Last Christmas (Remastered)"; mv.artist = "Wham!"; mv.playing = true; mv.art = art;
     render("music", [&](Pen<Strip>& p) { drawMusic(p, k, mv); });
     MusicView m2; m2.title = "A very long song title that does not fit on one line"; m2.artist = "Some Artist";

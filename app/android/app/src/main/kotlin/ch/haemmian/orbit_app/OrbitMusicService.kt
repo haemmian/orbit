@@ -29,7 +29,8 @@ class OrbitMusicService : NotificationListenerService() {
     companion object {
         const val TAG = "OrbitMusic"
         const val YT_MUSIC = "com.google.android.apps.youtube.music"
-        const val ART_SIZE = 200 // Orbit wants exactly 200 x 200 (protocol/BLE.md)
+        const val ART_SIZE = 464 // Orbit wants exactly 464 x 464, it fills the screen (protocol/BLE.md)
+        const val ART_MAX = 96 * 1024 // Orbit's limit for one cover
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -139,7 +140,7 @@ class OrbitMusicService : NotificationListenerService() {
         l.setTrack(OrbitMusicLink.Track(state, title, artist, if (bmp != null) artKey else 0L, artJpeg))
     }
 
-    /** Square, 200 x 200, JPEG: about 10-15 KB, a second or less over Bluetooth. */
+    /** Square, 464 x 464, JPEG: about 25-50 KB, one to three seconds over Bluetooth. */
     private fun makeCover(bmp: Bitmap?) {
         if (bmp == null) {
             artFor = null; artJpeg = null; artKey = 0L
@@ -152,9 +153,13 @@ class OrbitMusicService : NotificationListenerService() {
             val side = minOf(src.width, src.height)
             val crop = Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side)
             val small = Bitmap.createScaledBitmap(crop, ART_SIZE, ART_SIZE, true)
-            val out = ByteArrayOutputStream()
-            small.compress(Bitmap.CompressFormat.JPEG, 80, out)
-            val bytes = out.toByteArray()
+            var bytes = ByteArray(0)
+            for (q in intArrayOf(75, 60, 45)) {   // smaller until it fits
+                val out = ByteArrayOutputStream()
+                small.compress(Bitmap.CompressFormat.JPEG, q, out)
+                bytes = out.toByteArray()
+                if (bytes.size <= ART_MAX) break
+            }
             val crc = CRC32().apply { update(bytes) }.value and 0x7fffffffL
             artJpeg = bytes
             artKey = if (crc == 0L) 1L else crc

@@ -5,7 +5,9 @@
 //     player) and writes the song to the MUSIC characteristic and the cover, as
 //     a small JPEG, to the ART characteristic.
 //   - iPhone: Orbit asks the iPhone itself through Apple Media Service (ams.h).
-//     That gives the song and the buttons, but no cover.
+//     That gives the song and the buttons, but no cover. Orbit then asks the
+//     iPhone app for one (MUSIC notify "need=art"); the app looks it up online by
+//     title and artist and sends it to ART like Android does.
 // Orbit's buttons go back the same way (MUSIC notify "btn=..." or AMS command).
 //
 // Threading: the Bluetooth task only copies bytes in (onText, onArt*). Parsing,
@@ -44,13 +46,13 @@ char textIn[400];
 volatile bool textPending = false;
 uint16_t textHandle = 0xffff;
 
-constexpr uint32_t JPG_MAX = 48 * 1024;
+constexpr uint32_t JPG_MAX = 96 * 1024;   // a 464 x 464 cover at quality 75 is ~25-50 KB
 uint8_t* jpg = nullptr;      // cover as it arrives (PSRAM)
 uint32_t jpgKey = 0, jpgLen = 0, jpgGot = 0;
 volatile bool jpgReady = false;
 
 void begin() {
-  art = (uint16_t*)heap_caps_malloc(cat::ART_N * cat::ART_N * 2, MALLOC_CAP_SPIRAM);
+  art = (uint16_t*)heap_caps_malloc(cat::COVER_N * cat::COVER_N * 2, MALLOC_CAP_SPIRAM);   // 430 KB
   jpg = (uint8_t*)heap_caps_malloc(JPG_MAX, MALLOC_CAP_SPIRAM);
   if (!art || !jpg) Serial.println("music: no PSRAM for covers");
 }
@@ -136,6 +138,11 @@ enum Event : uint8_t { NOTHING = 0, NEW_SONG = 1, CHANGED = 2, STOPPED = 4 };
 
 uint8_t pending = 0;   // events from set() since the last loop()
 
+// iPhone: a new song without a cover. Ask the app for one once things settle
+// (title and artist arrive one after the other).
+bool needArt = false;
+uint32_t needArtAtMs = 0;
+
 // Called with a song from either source (main loop).
 void set(Source src, uint16_t handle, int8_t state, const char* title, const char* artist,
          uint32_t artKey) {
@@ -145,7 +152,13 @@ void set(Source src, uint16_t handle, int8_t state, const char* title, const cha
   foldText(artist, t.artist, sizeof t.artist);
   t.artKey = artKey;
   if (state >= 0 && !t.title[0]) t.state = -1;   // no song name: treat as nothing playing
-  const bool newSong = t.state >= 0 && (strcmp(t.title, now.title) || strcmp(t.artist, now.artist) || now.state < 0);
+  const bool sameSong = !strcmp(t.title, now.title) && !strcmp(t.artist, now.artist);
+  const bool newSong = t.state >= 0 && (!sameSong || now.state < 0);
+  // iPhone: the cover comes separately from the app; keep it while the song stays
+  if (src == Source::Apple) {
+    t.artKey = sameSong ? now.artKey : 0;
+    if (!sameSong && t.title[0]) { needArt = true; needArtAtMs = millis() + 800; }
+  }
   const bool changed = newSong || t.state != now.state || t.artKey != now.artKey;
   heardMs = millis();
   source = src;
@@ -158,6 +171,13 @@ void set(Source src, uint16_t handle, int8_t state, const char* title, const cha
 
 // Phone text: one key=value per line: p=-1|0|1, t=title, a=artist, k=cover key
 void parseText(uint16_t handle, char* s) {
+  // "c=<key>\nf=<title>": the iPhone app found a cover for the song <title>
+  if (s[0] == 'c' && s[1] == '=') {
+    uint32_t key = strtoul(s + 2, nullptr, 10);
+    char* f = strstr(s, "\nf=");
+    if (f && !strcmp(f + 3, now.title)) { now.artKey = key; pending |= CHANGED; }
+    return;
+  }
   int8_t state = now.state;
   char title[200] = "", artist[120] = "";
   uint32_t key = 0;
@@ -181,13 +201,13 @@ bool decodeArt() {
   cfg.indata = jpg;
   cfg.indata_size = jpgLen;
   cfg.outbuf = (uint8_t*)art;
-  cfg.outbuf_size = cat::ART_N * cat::ART_N * 2;
+  cfg.outbuf_size = cat::COVER_N * cat::COVER_N * 2;
   cfg.out_format = JPEG_IMAGE_FORMAT_RGB565;
   cfg.out_scale = JPEG_IMAGE_SCALE_0;
   esp_jpeg_image_output_t info = {};
-  if (esp_jpeg_get_image_info(&cfg, &info) != ESP_OK || info.width != cat::ART_N ||
-      info.height != cat::ART_N) {
-    Serial.printf("music: cover is %dx%d, want %d\n", info.width, info.height, cat::ART_N);
+  if (esp_jpeg_get_image_info(&cfg, &info) != ESP_OK || info.width != cat::COVER_N ||
+      info.height != cat::COVER_N) {
+    Serial.printf("music: cover is %dx%d, want %d\n", info.width, info.height, cat::COVER_N);
     return false;
   }
   return esp_jpeg_decode(&cfg, &info) == ESP_OK;
@@ -219,6 +239,15 @@ uint8_t loop() {
   uint8_t e = pending;
   pending = 0;
   return e;
+}
+
+// The text for "need=art" (ble.h sends it to the iPhone), or nullptr.
+bool takeNeedArt(char* out, size_t n) {
+  if (!needArt || (int32_t)(millis() - needArtAtMs) < 0 || source != Source::Apple) return false;
+  needArt = false;
+  if (!now.title[0]) return false;
+  snprintf(out, n, "need=art\nt=%s\na=%s", now.title, now.artist);
+  return true;
 }
 
 bool playing() { return now.state == 1; }

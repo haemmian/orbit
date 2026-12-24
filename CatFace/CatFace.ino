@@ -65,7 +65,9 @@ constexpr int LOW_BATTERY_PERCENT = 15;  // at or below this (and not plugged in
 constexpr uint32_t MENU_TIMEOUT_S = 30;  // menu pages go back to the cat after this
 const char* APP_PIN = "1020";            // PIN the phone app asks for once
 // Music screen: dark this long after the song started or the last touch there.
-constexpr uint32_t MUSIC_SHOW_S = 60;
+// Set in the app (musicshow, saved); see cat::MUSIC_SHOW_OPTIONS.
+uint8_t musicShow = 1;   // 1 minute
+uint32_t musicShowS() { return cat::MUSIC_SHOW_OPTIONS[musicShow]; }
 // After waking up, the music screen waits this long for the phone to come
 // back; with no phone it goes back to the cat.
 constexpr uint32_t MUSIC_WAIT_PHONE_MS = 12000;
@@ -200,6 +202,7 @@ void loadSettings() {
     if (settings.sleep == 2) { settings.sleep = 1; prefs.putInt("slp", 1); }
     prefs.putInt("ver", 2);
   }
+  musicShow = (uint8_t)constrain(prefs.getInt("mshow", musicShow), 0, 3);
   prefs.remove("wpass");   // old website's Wi-Fi password, no longer used
 }
 void saveSettings() {
@@ -222,7 +225,8 @@ struct FrameJob {
 void renderStrip(const FrameJob& j, uint16_t* buf, int y, int rows) {
   cat::Strip strip{buf};
   // Screens that paint every visible pixel themselves skip clearing the strip.
-  const bool full = screen == Screen::Photo && cat::photoFillsScreen(*j.ph);
+  const bool full = (screen == Screen::Photo && cat::photoFillsScreen(*j.ph)) ||
+                    (screen == Screen::Music && j.m->art);   // a cover fills the screen too
   if (!full)
     for (int i = 0; i < cat::N * rows; i++) buf[i] = colors.bg;
   {
@@ -383,18 +387,23 @@ void appStatusJson(String& out) {
   board::Time t = board::readTime();
   char tm[40] = "";
   if (t.valid) snprintf(tm, sizeof tm, "%02d:%02d, %d.%d.%d", t.hour, t.minute, t.day, t.month, t.year);
-  char buf[220];
+  char buf[256];
   snprintf(buf, sizeof buf,
            "{\"percent\":%d,\"charging\":%d,\"usb\":%d,\"mv\":%d,\"brightness\":%d,"
-           "\"sleep\":%d,\"hearing\":%d,\"time\":\"%s\",\"mood\":%d,\"fullin\":%d}",
+           "\"sleep\":%d,\"hearing\":%d,\"time\":\"%s\",\"mood\":%d,\"fullin\":%d,\"musicshow\":%d}",
            battery.percent, battery.charging, battery.usb, battery.millivolts, settings.brightness,
-           settings.sleep, settings.hearing, tm, (int)mood, battery.fullInMin);
+           settings.sleep, settings.hearing, tm, (int)mood, battery.fullInMin, musicShow);
   out = buf;
 }
 bool appSet(const String& key, int v) {
   if (key == "brightness") settings.brightness = constrain(v, 0, 4);
   else if (key == "sleep") settings.sleep = constrain(v, 0, 5);
   else if (key == "hearing") settings.hearing = v != 0;
+  else if (key == "musicshow") {   // how long a song stays on screen
+    musicShow = (uint8_t)constrain(v, 0, 3);
+    prefs.putInt("mshow", musicShow);
+    return true;
+  }
   else if (key == "spin") {   // how the photo turns, see photo_ui.h
     photo::spin = (uint8_t)constrain(v, 0, 4);
     prefs.putInt("spin", photo::spin);
@@ -715,7 +724,7 @@ void loop() {
   // The music screen goes dark a minute after the song came up or the last touch.
   uint32_t still = idleS(now);
   if (screen == Screen::Music && touching) musicShownMs = now;
-  const bool musicDone = screen == Screen::Music && now - musicShownMs >= MUSIC_SHOW_S * 1000;
+  const bool musicDone = screen == Screen::Music && now - musicShownMs >= musicShowS() * 1000;
   if (musicDone && !offAfterS()) goTo(home(), now);   // "never" sleep: back to the cat (or photo)
   if (power == AWAKE && offAfterS() && (still >= offAfterS() || musicDone) && !ota::busy()) {   // never during an update
     power = OFF;
